@@ -89,7 +89,7 @@ app.whenReady().then(() => {
 
     try {
       await wait(1500);
-      await run(win, `window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Carel' }))`);
+      await run(win, `window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Joe' }))`);
       await wait(400);
 
       /* ---------- 1. the first run registers what was already there ---------- */
@@ -221,7 +221,7 @@ app.whenReady().then(() => {
       const asked = await run(win, `document.getElementById('ask-modal').classList.contains('open')`);
       check('renaming a vault asks for the name in the app', asked, String(asked));
       await run(win, `(function(){
-        document.getElementById('ask-input').value = 'From Marius';
+        document.getElementById('ask-input').value = 'From Joe';
         document.getElementById('ask-form').dispatchEvent(
           new Event('submit', { bubbles: true, cancelable: true }));
       })()`);
@@ -231,7 +231,7 @@ app.whenReady().then(() => {
 
       list = await run(win, `window.desktop.vaults()`);
       check('a vault can be renamed',
-            list.some((v) => v.name === 'From Marius'), JSON.stringify(list.map((v) => v.name)));
+            list.some((v) => v.name === 'From Joe'), JSON.stringify(list.map((v) => v.name)));
 
       const removed = await run(win, `window.desktop.vaultRemove(${JSON.stringify(adopted.vault.id)})`);
       check('a vault can be forgotten', removed.ok && removed.list.length === 2,

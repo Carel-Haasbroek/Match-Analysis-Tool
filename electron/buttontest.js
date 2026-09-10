@@ -65,11 +65,11 @@ app.whenReady().then(() => {
     try {
       await wait(1500);
       await run(win, `(async function(){
-        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Carel' }));
+        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Joe' }));
         await window.storage.set('vnotes:index', ${JSON.stringify(JSON.stringify(LIB))});
         await window.storage.set('vnotes:one.mp4_1', JSON.stringify(
-          [{ id: 'x1', time: 1, text: 'a note', author: 'Carel',
-             comments: [{ id: 'c1', author: 'Carel', text: 'a note', at: 1 }] }]));
+          [{ id: 'x1', time: 1, text: 'a note', author: 'Joe',
+             comments: [{ id: 'c1', author: 'Joe', text: 'a note', at: 1 }] }]));
       })()`);
       await wait(500);
       await run(win, `window.desktop.vaultAdd()`);          /* cancels; harmless */

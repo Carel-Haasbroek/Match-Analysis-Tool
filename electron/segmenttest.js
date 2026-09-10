@@ -67,7 +67,7 @@ app.whenReady().then(() => {
     try {
       await wait(1500);
       /* a name already set, so the first-run prompt is not in the way */
-      await run(win, `window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Carel' }))`);
+      await run(win, `window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Joe' }))`);
       await wait(500);
       await run(win, `location.reload()`);
       await wait(2500);

@@ -37,87 +37,87 @@ function main(){
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-synctest-'));
 
   /* both coaches point at the same folder, as they would through Drive */
-  const carel = new FolderStore(root, 'carel-7f3a');
-  carel.set('vnotes:index', JSON.stringify([
+  const joe = new FolderStore(root, 'joe-7f3a');
+  joe.set('vnotes:index', JSON.stringify([
     { key: KEY, kind: 'file', label: 'jack.mp4', customName: 'Jack round 1' }
   ]));
 
   console.log('\ntwo coaches, one vault');
 
-  /* ---------- Carel writes ---------- */
-  carel.set(KEY, JSON.stringify([
-    { id: 'n1', time: 12, text: 'head is outside your base', author: 'Carel',
-      comments: [{ id: 'c1', author: 'Carel', text: 'head is outside your base', at: 1 }],
+  /* ---------- Joe writes ---------- */
+  joe.set(KEY, JSON.stringify([
+    { id: 'n1', time: 12, text: 'head is outside your base', author: 'Joe',
+      comments: [{ id: 'c1', author: 'Joe', text: 'head is outside your base', at: 1 }],
       image: 'data:image/png;base64,iVBORw0KGgo=' }
   ]));
 
   let files = sessionFiles(root);
   ok('a coach writes only their own notes file',
-     files.indexOf('notes.carel-7f3a.json') >= 0 && files.indexOf('session.json') < 0,
+     files.indexOf('notes.joe-7f3a.json') >= 0 && files.indexOf('session.json') < 0,
      files.join(', '));
   ok('the drawing is named for its note, not its position',
      fs.existsSync(path.join(root, 'Jack round 1', 'drawings', 'n1.png')),
      fs.readdirSync(path.join(root, 'Jack round 1', 'drawings')).join(', '));
 
-  /* ---------- Marius opens the same folder ---------- */
-  const marius = new FolderStore(root, 'marius-2b91');
-  let seen = notesOf(marius);
+  /* ---------- Joe opens the same folder ---------- */
+  const joe2 = new FolderStore(root, 'joe-2b91');
+  let seen = notesOf(joe2);
   eq('the other coach sees the session without importing anything', seen.length, 1);
   eq('and the note reads as written', seen[0].text, 'head is outside your base');
 
-  /* he comments on Carel's note and adds one of his own */
-  seen[0].comments.push({ id: 'c2', author: 'Marius', text: 'agree, and the grip is late', at: 2 });
-  seen.push({ id: 'n2', time: 40, text: 'watch the far side', author: 'Marius',
-              comments: [{ id: 'c3', author: 'Marius', text: 'watch the far side', at: 3 }] });
-  marius.set(KEY, JSON.stringify(seen));
+  /* he comments on Joe's note and adds one of his own */
+  seen[0].comments.push({ id: 'c2', author: 'Joe', text: 'agree, and the grip is late', at: 2 });
+  seen.push({ id: 'n2', time: 40, text: 'watch the far side', author: 'Joe',
+              comments: [{ id: 'c3', author: 'Joe', text: 'watch the far side', at: 3 }] });
+  joe2.set(KEY, JSON.stringify(seen));
 
   files = sessionFiles(root);
   ok('the second coach gets a file of their own',
-     files.indexOf('notes.marius-2b91.json') >= 0, files.join(', '));
+     files.indexOf('notes.joe-2b91.json') >= 0, files.join(', '));
 
   /* the crux: neither file contains the other's work */
-  const carelFile = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.carel-7f3a.json'), 'utf8'));
-  const mariusFile = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.marius-2b91.json'), 'utf8'));
+  const joeFile = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-7f3a.json'), 'utf8'));
+  const joe2File = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-2b91.json'), 'utf8'));
 
-  eq('the first coach\'s file still holds only their note', carelFile.notes.length, 1);
-  eq('and only their comment on it', carelFile.notes[0].comments.length, 1);
+  eq('the first coach\'s file still holds only their note', joeFile.notes.length, 1);
+  eq('and only their comment on it', joeFile.notes[0].comments.length, 1);
   ok('the second coach\'s file holds his own note and a stub for the other',
-     mariusFile.notes.length === 2 &&
-     mariusFile.notes.some((n) => n.id === 'n1' && n.stub && n.comments.length === 1) &&
-     mariusFile.notes.some((n) => n.id === 'n2' && !n.stub),
-     JSON.stringify(mariusFile.notes.map((n) => n.id + (n.stub ? ':stub' : ''))));
+     joe2File.notes.length === 2 &&
+     joe2File.notes.some((n) => n.id === 'n1' && n.stub && n.comments.length === 1) &&
+     joe2File.notes.some((n) => n.id === 'n2' && !n.stub),
+     JSON.stringify(joe2File.notes.map((n) => n.id + (n.stub ? ':stub' : ''))));
   ok('the stub carries no copy of the other coach\'s text',
-     !byId(mariusFile.notes, 'n1').text, JSON.stringify(byId(mariusFile.notes, 'n1')));
+     !byId(joe2File.notes, 'n1').text, JSON.stringify(byId(joe2File.notes, 'n1')));
 
-  /* ---------- Carel reads back ---------- */
-  const back = notesOf(new FolderStore(root, 'carel-7f3a'));
+  /* ---------- Joe reads back ---------- */
+  const back = notesOf(new FolderStore(root, 'joe-7f3a'));
   eq('reading gives both coaches\' notes', back.length, 2);
   const n1 = byId(back, 'n1');
   eq('the note keeps its own text', n1.text, 'head is outside your base');
   eq('with both comments on it', n1.comments.length, 2);
   ok('each comment keeps its author',
-     n1.comments.map((c) => c.author).sort().join() === 'Carel,Marius',
+     n1.comments.map((c) => c.author).sort().join() === 'Joe,Joe',
      JSON.stringify(n1.comments.map((c) => c.author)));
   ok('the drawing survives the round trip',
      typeof n1.image === 'string' && n1.image.indexOf('data:image/png') === 0);
 
   /* saving again must not duplicate the other coach's comment into my file */
-  carel.set(KEY, JSON.stringify(back));
-  const carelAgain = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.carel-7f3a.json'), 'utf8'));
+  joe.set(KEY, JSON.stringify(back));
+  const joeAgain = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-7f3a.json'), 'utf8'));
   eq('re-saving does not pull the other coach\'s comment into my file',
-     carelAgain.notes[0].comments.length, 1);
-  eq('and the merged view is still right', notesOf(carel).length, 2);
-  eq('with the thread still whole', byId(notesOf(carel), 'n1').comments.length, 2);
+     joeAgain.notes[0].comments.length, 1);
+  eq('and the merged view is still right', notesOf(joe).length, 2);
+  eq('with the thread still whole', byId(notesOf(joe), 'n1').comments.length, 2);
 
   /* ---------- deleting travels ---------- */
   console.log('\ndeleting');
-  const afterDelete = notesOf(carel).filter((n) => n.id !== 'n2');
-  carel.set(KEY, JSON.stringify(afterDelete));
+  const afterDelete = notesOf(joe).filter((n) => n.id !== 'n2');
+  joe.set(KEY, JSON.stringify(afterDelete));
   ok('a deletion is recorded as a tombstone',
-     fs.existsSync(path.join(root, 'Jack round 1', 'deleted.carel-7f3a.json')));
-  eq('the other coach\'s note is gone for both of them', notesOf(marius).length, 1);
+     fs.existsSync(path.join(root, 'Jack round 1', 'deleted.joe-7f3a.json')));
+  eq('the other coach\'s note is gone for both of them', notesOf(joe2).length, 1);
   ok('though their own file still has it, so nothing was destroyed',
-     JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.marius-2b91.json'), 'utf8'))
+     JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-2b91.json'), 'utf8'))
        .notes.some((n) => n.id === 'n2'));
 
   /* ---------- a session written before any of this ---------- */
@@ -131,7 +131,7 @@ function main(){
     key: 'vnotes:old.mp4_5',
     notes: [{ id: 'o1', time: 3, text: 'written before any of this' }]
   }));
-  const upgraded = new FolderStore(legacyRoot, 'carel-7f3a');
+  const upgraded = new FolderStore(legacyRoot, 'joe-7f3a');
   let old = JSON.parse(upgraded.get('vnotes:old.mp4_5') || '[]');
   eq('a session.json from before still reads', old.length, 1);
 
@@ -144,25 +144,25 @@ function main(){
 
   /* a fork the sync tool made because it could not merge */
   fs.writeFileSync(
-    path.join(root, 'Jack round 1', "notes.marius-2b91 (Marius's conflicted copy 2026-09-05).json"),
+    path.join(root, 'Jack round 1', "notes.joe-2b91 (Joe's conflicted copy 2026-09-05).json"),
     JSON.stringify({ key: KEY, notes: [
-      { id: 'n9', time: 88, text: 'only in the forked copy', by: 'marius-2b91' }
+      { id: 'n9', time: 88, text: 'only in the forked copy', by: 'joe-2b91' }
     ] }));
   ok('a file the sync tool forked off is read too, not ignored',
-     notesOf(carel).some((n) => n.id === 'n9'),
-     JSON.stringify(notesOf(carel).map((n) => n.id)));
+     notesOf(joe).some((n) => n.id === 'n9'),
+     JSON.stringify(notesOf(joe).map((n) => n.id)));
 
   /* ---------- the index is per coach as well ---------- */
   console.log('\nthe session index');
-  marius.set('vnotes:index', JSON.stringify([
+  joe2.set('vnotes:index', JSON.stringify([
     { key: KEY, kind: 'file', customName: 'Jack round 1', lastOpened: 200 },
     { key: 'vnotes:only-his.mp4_7', kind: 'file', customName: 'His own session', lastOpened: 100 }
   ]));
   const rootFiles = fs.readdirSync(root).sort();
   ok('each coach keeps their own index file',
-     rootFiles.indexOf('library.carel-7f3a.json') >= 0 &&
-     rootFiles.indexOf('library.marius-2b91.json') >= 0, rootFiles.join(', '));
-  const lib = JSON.parse(carel.get('vnotes:index'));
+     rootFiles.indexOf('library.joe-7f3a.json') >= 0 &&
+     rootFiles.indexOf('library.joe-2b91.json') >= 0, rootFiles.join(', '));
+  const lib = JSON.parse(joe.get('vnotes:index'));
   ok('and reading gives every coach\'s sessions',
      lib.length === 2 && lib.some((e) => e.key === 'vnotes:only-his.mp4_7'),
      JSON.stringify(lib.map((e) => e.key)));
@@ -170,8 +170,8 @@ function main(){
   /* ---------- deleting a session ---------- */
   console.log('\ndeleting a whole session');
   const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-synctest-del-'));
-  const a1 = new FolderStore(shared, 'carel-7f3a');
-  const b1 = new FolderStore(shared, 'marius-2b91');
+  const a1 = new FolderStore(shared, 'joe-7f3a');
+  const b1 = new FolderStore(shared, 'joe-2b91');
   a1.set('vnotes:index', JSON.stringify([{ key: 'vnotes:shared.mp4_4', customName: 'Shared' }]));
   a1.set('vnotes:shared.mp4_4', JSON.stringify([{ id: 'a1', time: 1, text: 'mine' }]));
   b1.set('vnotes:shared.mp4_4', JSON.stringify(
@@ -183,10 +183,10 @@ function main(){
 
   a1.delete('vnotes:shared.mp4_4');
   ok('the deleting coach\'s own file is gone',
-     !fs.existsSync(path.join(sharedDir, 'notes.carel-7f3a.json')),
+     !fs.existsSync(path.join(sharedDir, 'notes.joe-7f3a.json')),
      fs.readdirSync(sharedDir).join(', '));
   ok('the other coach\'s file is untouched',
-     fs.existsSync(path.join(sharedDir, 'notes.marius-2b91.json')),
+     fs.existsSync(path.join(sharedDir, 'notes.joe-2b91.json')),
      fs.readdirSync(sharedDir).join(', '));
   ok('and the folder stays, because their work is still in it',
      fs.existsSync(sharedDir));
@@ -217,7 +217,7 @@ function main(){
   const vs = new Vaults(userData, home);
   const squadVault = vs.add(squad, 'Squad').vault;
   const store = new VaultStore(vs, path.join(userData, 'prefs.json'));
-  store.setAuthor('carel-7f3a');
+  store.setAuthor('joe-7f3a');
 
   const MK = 'vnotes:move.mp4_7';
   store.set('vnotes:index', JSON.stringify([
@@ -228,9 +228,9 @@ function main(){
 
   /* a second coach's file, written straight into the same session folder */
   const srcDir = store.storeFor(vs.first().id).sessionPath(MK);
-  fs.writeFileSync(path.join(srcDir, 'notes.marius-2b91.json'), JSON.stringify({
-    key: MK, author: 'marius-2b91',
-    notes: [{ id: 'm2', time: 5, text: 'theirs', by: 'marius-2b91' }]
+  fs.writeFileSync(path.join(srcDir, 'notes.joe-2b91.json'), JSON.stringify({
+    key: MK, author: 'joe-2b91',
+    notes: [{ id: 'm2', time: 5, text: 'theirs', by: 'joe-2b91' }]
   }));
   eq('both coaches have notes in it before the move',
      JSON.parse(store.get(MK)).length, 2);
@@ -242,7 +242,7 @@ function main(){
   const landed = path.join(squad, 'Nationals', 'Moving session');
   ok('and is in the one it went to', fs.existsSync(landed), landed);
   ok('the other coach\'s file came with it',
-     fs.existsSync(path.join(landed, 'notes.marius-2b91.json')),
+     fs.existsSync(path.join(landed, 'notes.joe-2b91.json')),
      fs.readdirSync(landed).join(', '));
   ok('so did the drawings',
      fs.existsSync(path.join(landed, 'drawings')) &&
@@ -265,11 +265,11 @@ function main(){
   /* ---------- a session another coach created, found by scanning ---------- */
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-synctest-scan-'));
   fs.mkdirSync(path.join(fresh, 'Theirs'), { recursive: true });
-  fs.writeFileSync(path.join(fresh, 'Theirs', 'notes.marius-2b91.json'), JSON.stringify({
+  fs.writeFileSync(path.join(fresh, 'Theirs', 'notes.joe-2b91.json'), JSON.stringify({
     key: 'vnotes:theirs.mp4_3',
-    notes: [{ id: 't1', time: 1, text: 'made on the other laptop', by: 'marius-2b91' }]
+    notes: [{ id: 't1', time: 1, text: 'made on the other laptop', by: 'joe-2b91' }]
   }));
-  const scanning = new FolderStore(fresh, 'carel-7f3a');
+  const scanning = new FolderStore(fresh, 'joe-7f3a');
   eq('a session only the other coach has is found by scanning, with no paths.json',
      JSON.parse(scanning.get('vnotes:theirs.mp4_3') || '[]').length, 1);
   ok('and it is listed by keys()',
@@ -290,27 +290,27 @@ function main(){
 
   const writeNotes = (dir, notes) => {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'notes.carel-7f3a.json'), JSON.stringify({
-      key: DKEY, author: 'carel-7f3a', saved: new Date().toISOString(), notes: notes
+    fs.writeFileSync(path.join(dir, 'notes.joe-7f3a.json'), JSON.stringify({
+      key: DKEY, author: 'joe-7f3a', saved: new Date().toISOString(), notes: notes
     }, null, 2));
   };
 
   /* the folder the store will write to: walked first, so it becomes canonical */
   writeNotes(path.join(dupRoot, 'Linc'), [
-    { id: 'a', time: 1, text: 'in both', by: 'carel-7f3a' },
-    { id: 'b', time: 2, text: 'in both too', by: 'carel-7f3a' }
+    { id: 'a', time: 1, text: 'in both', by: 'joe-7f3a' },
+    { id: 'b', time: 2, text: 'in both too', by: 'joe-7f3a' }
   ]);
   /* the copy left behind, with a note the first one has never had */
   const nested = path.join(dupRoot, 'Sub kings', 'Linc');
   writeNotes(nested, [
-    { id: 'a', time: 1, text: 'in both', by: 'carel-7f3a' },
-    { id: 'c', time: 3, text: 'only in the second folder', by: 'carel-7f3a',
+    { id: 'a', time: 1, text: 'in both', by: 'joe-7f3a' },
+    { id: 'c', time: 3, text: 'only in the second folder', by: 'joe-7f3a',
       image: { file: 'pic.png' } }
   ]);
   fs.mkdirSync(path.join(nested, 'drawings'), { recursive: true });
   fs.writeFileSync(path.join(nested, 'drawings', 'pic.png'), Buffer.from([1, 2, 3, 4]));
 
-  const dup = new FolderStore(dupRoot, 'carel-7f3a');
+  const dup = new FolderStore(dupRoot, 'joe-7f3a');
   const dupNotes = () => JSON.parse(dup.get(DKEY) || '[]');
 
   eq('both folders are found for the one key', dup.duplicateDirs(DKEY).length, 1);
@@ -326,17 +326,17 @@ function main(){
      folder would have done. */
   dup.set(DKEY, JSON.stringify(dupNotes()));
   eq('saving keeps all three', dupNotes().length, 3);
-  ok('and wrote no tombstones', !fs.existsSync(path.join(dupRoot, 'Linc', 'deleted.carel-7f3a.json')) &&
-     !fs.existsSync(path.join(nested, 'deleted.carel-7f3a.json')));
+  ok('and wrote no tombstones', !fs.existsSync(path.join(dupRoot, 'Linc', 'deleted.joe-7f3a.json')) &&
+     !fs.existsSync(path.join(nested, 'deleted.joe-7f3a.json')));
 
   /* Deleting still has to work, across both folders. */
   dup.set(DKEY, JSON.stringify(dupNotes().filter((n) => n.id !== 'c')));
   eq('deleting a note that came from the other folder sticks', dupNotes().length, 2);
   ok('and it stays gone on a fresh open',
-     new FolderStore(dupRoot, 'carel-7f3a').get(DKEY).indexOf('"c"') < 0);
+     new FolderStore(dupRoot, 'joe-7f3a').get(DKEY).indexOf('"c"') < 0);
 
   /* ...and undeleting, which is the half that is easy to forget. */
-  dup.set(DKEY, JSON.stringify(dupNotes().concat([{ id: 'c', time: 3, text: 'back', by: 'carel-7f3a' }])));
+  dup.set(DKEY, JSON.stringify(dupNotes().concat([{ id: 'c', time: 3, text: 'back', by: 'joe-7f3a' }])));
   eq('restoring it brings it back', dupNotes().length, 3);
 
   /*
@@ -351,38 +351,38 @@ function main(){
   fs.writeFileSync(path.join(tieRoot, 'library.json'), JSON.stringify([
     { key: TKEY, customName: 'Tie', lastOpened: 1000 }
   ]));
-  fs.writeFileSync(path.join(tieRoot, 'library.carel-7f3a.json'), JSON.stringify([
+  fs.writeFileSync(path.join(tieRoot, 'library.joe-7f3a.json'), JSON.stringify([
     { key: TKEY, customName: 'Tie', folder: 'Comp 2026', lastOpened: 1000 }
   ]));
-  const tie = new FolderStore(tieRoot, 'carel-7f3a');
+  const tie = new FolderStore(tieRoot, 'joe-7f3a');
   const tieEntry = JSON.parse(tie.get('vnotes:index') || '[]')[0] || {};
   eq('on an equal timestamp the coach index wins, not the old one', tieEntry.folder, 'Comp 2026');
 
   fs.writeFileSync(path.join(tieRoot, 'library.json'), JSON.stringify([
     { key: TKEY, customName: 'Tie', folder: 'Older', lastOpened: 5000 }
   ]));
-  const tie2 = new FolderStore(tieRoot, 'carel-7f3a');
+  const tie2 = new FolderStore(tieRoot, 'joe-7f3a');
   const tieEntry2 = JSON.parse(tie2.get('vnotes:index') || '[]')[0] || {};
   eq('but a genuinely newer entry still wins', tieEntry2.folder, 'Older');
   fs.rmSync(tieRoot, { recursive: true, force: true });
 
   /* A tombstone in the folder that is not written to still has to be cleared when the
      note comes back, or the restore would last exactly one read. */
-  fs.writeFileSync(path.join(nested, 'deleted.carel-7f3a.json'), JSON.stringify(['b']));
+  fs.writeFileSync(path.join(nested, 'deleted.joe-7f3a.json'), JSON.stringify(['b']));
   eq('a tombstone in the other folder hides the note', dupNotes().length, 2);
-  dup.set(DKEY, JSON.stringify(dupNotes().concat([{ id: 'b', time: 2, text: 'back too', by: 'carel-7f3a' }])));
+  dup.set(DKEY, JSON.stringify(dupNotes().concat([{ id: 'b', time: 2, text: 'back too', by: 'joe-7f3a' }])));
   eq('restoring it clears the tombstone in that folder too', dupNotes().length, 3);
   ok('and it survives a fresh open',
-     JSON.parse(new FolderStore(dupRoot, 'carel-7f3a').get(DKEY) || '[]').length === 3);
+     JSON.parse(new FolderStore(dupRoot, 'joe-7f3a').get(DKEY) || '[]').length === 3);
 
   /* Trash and summaries live in folders too. */
-  fs.writeFileSync(path.join(nested, 'trash.carel-7f3a.json'),
+  fs.writeFileSync(path.join(nested, 'trash.joe-7f3a.json'),
     JSON.stringify([{ id: 'z', deleted: 1, text: 'binned' }]));
   ok('trash in the second folder is listed by keys()',
      dup.keys().indexOf('vnotes:trash:' + DKEY) >= 0, dup.keys().join(', '));
   ok('and can be read', (dup.get('vnotes:trash:' + DKEY) || '').indexOf('binned') >= 0);
 
-  fs.writeFileSync(path.join(nested, 'summary.marius-2b91.md'), 'their summary');
+  fs.writeFileSync(path.join(nested, 'summary.joe-2b91.md'), 'their summary');
   ok('a summary only the second folder has is found',
      (dup.get('vnotes:summary:' + DKEY) || '').indexOf('their summary') >= 0,
      String(dup.get('vnotes:summary:' + DKEY)));
