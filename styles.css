@@ -562,6 +562,11 @@ input[type=file]{ display:none; }
 .help-body p{ color:var(--text-dim); font-size:.85rem; line-height:1.6; margin:0 0 10px; }
 .help-body strong{ color:var(--text); font-weight:600; }
 .help-body em{ color:var(--text); font-style:normal; }
+/* Numbered steps, for the one part of Help that is a procedure rather than prose.
+   Matches .help-body p exactly, with the number picked out so the order is followable. */
+.help-steps{ margin:0 0 10px; padding-left:1.5em; }
+.help-steps li{ color:var(--text-dim); font-size:.85rem; line-height:1.6; margin:0 0 9px; }
+.help-steps li::marker{ color:var(--accent-2); font-weight:700; }
 .help-keys{ border-collapse:collapse; margin:2px 0 4px; }
 .help-keys td{ padding:4px 14px 4px 0; color:var(--text-dim); font-size:.85rem;
   vertical-align:top; }

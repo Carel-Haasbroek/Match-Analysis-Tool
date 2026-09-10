@@ -77,7 +77,7 @@ app.whenReady().then(() => {
 
       await run(win, `(function(){
         var i = document.getElementById('name-input');
-        i.value = 'Carel';
+        i.value = 'Joe';
         document.getElementById('name-form')
           .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       })()`);
@@ -87,7 +87,7 @@ app.whenReady().then(() => {
         who: document.getElementById('who-name').textContent
       })`);
       check('entering a name closes the prompt', !named.open, JSON.stringify(named));
-      check('the home screen says who is signing notes', named.who === 'Carel', named.who);
+      check('the home screen says who is signing notes', named.who === 'Joe', named.who);
 
       /* it must not be asked again */
       await run(win, `location.reload()`);
@@ -111,7 +111,7 @@ app.whenReady().then(() => {
       })`);
       check('the session opened with its note', first.items === 1, JSON.stringify(first));
       check('the old note is signed with the name given at startup',
-            first.authors.join() === 'Carel', JSON.stringify(first.authors));
+            first.authors.join() === 'Joe', JSON.stringify(first.authors));
       check('the old note keeps its exact text',
             first.texts.join() === 'back line steps up too early', JSON.stringify(first.texts));
       check('every moment has a box for another comment', first.composers === 1,
@@ -130,7 +130,7 @@ app.whenReady().then(() => {
                                  r.querySelector('.cmt-text').textContent; })`);
       check('a moment holds more than one comment', thread.length === 2, JSON.stringify(thread));
       check('the new comment is signed by the current user',
-            thread[1] === 'Carel|and the winger is late', JSON.stringify(thread));
+            thread[1] === 'Joe|and the winger is late', JSON.stringify(thread));
 
       /* ---------- 4. a second coach ---------- */
       await run(win, `(function(){
@@ -145,7 +145,7 @@ app.whenReady().then(() => {
             JSON.stringify(changing));
 
       await run(win, `(function(){
-        document.getElementById('name-input').value = 'Marius';
+        document.getElementById('name-input').value = 'Joe B';
         document.getElementById('name-form')
           .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       })()`);
@@ -163,9 +163,9 @@ app.whenReady().then(() => {
       check('a second coach can comment on the same moment', thread.length === 3,
             JSON.stringify(thread));
       check('each comment carries the name of whoever wrote it',
-            thread[2] === 'Marius|agree, but watch the far side', JSON.stringify(thread));
+            thread[2] === 'Joe B|agree, but watch the far side', JSON.stringify(thread));
       check('renaming does not rewrite who wrote the earlier ones',
-            thread[0].indexOf('Carel|') === 0 && thread[1].indexOf('Carel|') === 0,
+            thread[0].indexOf('Joe|') === 0 && thread[1].indexOf('Joe|') === 0,
             JSON.stringify(thread));
 
       /* ---------- 5. what is on disk ---------- */
@@ -180,7 +180,7 @@ app.whenReady().then(() => {
             stored.text === 'back line steps up too early', stored.text);
       check('all three comments were saved', stored.count === 3, JSON.stringify(stored));
       check('every saved comment has an author and an id',
-            stored.authors.join() === 'Carel,Carel,Marius' &&
+            stored.authors.join() === 'Joe,Joe,Joe B' &&
             stored.ids.every(Boolean), JSON.stringify(stored));
 
       /* ---------- 6. the panel over the video shows the whole thread ---------- */
@@ -209,10 +209,11 @@ app.whenReady().then(() => {
       })()`);
       check('the summary tab lists every comment with its author',
             elsewhere.tabLines.length === 3 &&
-            elsewhere.tabLines[0] === 'Carel: back line steps up too early',
+            elsewhere.tabLines[0] === 'Joe: back line steps up too early',
             JSON.stringify(elsewhere.tabLines));
       check('the timeline tooltip covers the whole thread',
-            elsewhere.tip.indexOf('Carel:') >= 0 && elsewhere.tip.indexOf('Marius:') >= 0,
+            elsewhere.tip.indexOf('back line steps up too early') >= 0 &&
+            elsewhere.tip.indexOf('agree, but watch the far side') >= 0,
             elsewhere.tip);
 
       await run(win, `document.getElementById('view-summary-btn').click()`);
@@ -224,7 +225,7 @@ app.whenReady().then(() => {
         return out;
       })()`);
       check('the summary modal lists every comment', modal.length === 3 &&
-            modal[2] === 'Marius: agree, but watch the far side', JSON.stringify(modal));
+            modal[2] === 'Joe B: agree, but watch the far side', JSON.stringify(modal));
       await wait(400);
 
       const lb = await run(win, `(function(){
@@ -261,7 +262,8 @@ app.whenReady().then(() => {
             left.text === 'back line steps up too early', JSON.stringify(left));
 
       /* ---------- 9. two coaches merging their files ---------- */
-      /* Marius sends back the same note with a comment Carel has never seen. */
+      /* The other coach sends back the same note carrying a comment this one has
+         never seen. */
       const backup = {
         format: 'video-notes-backup', version: 1, saved: new Date().toISOString(),
         library: [],
@@ -269,11 +271,11 @@ app.whenReady().then(() => {
           [KEY]: [{
             id: 'legacy-1', time: 1, text: 'back line steps up too early',
             comments: [
-              { id: 'c-remote', author: 'Marius', text: 'from a file they sent back', at: 5 }
+              { id: 'c-remote', author: 'Joe', text: 'from a file they sent back', at: 5 }
             ]
           }, {
             id: 'brand-new', time: 2, text: 'a moment only they marked',
-            comments: [{ id: 'c-new', author: 'Marius', text: 'a moment only they marked', at: 6 }]
+            comments: [{ id: 'c-new', author: 'Joe', text: 'a moment only they marked', at: 6 }]
           }]
         },
         summaries: {}
@@ -300,11 +302,11 @@ app.whenReady().then(() => {
             JSON.stringify(merged));
       check('their comment joins the thread instead of replacing it',
             merged.comments.length === 3 &&
-            merged.comments.indexOf('Marius|from a file they sent back') >= 0,
+            merged.comments.indexOf('Joe|from a file they sent back') >= 0,
             JSON.stringify(merged.comments));
       check('nothing of yours is lost in the merge',
-            merged.comments.indexOf('Carel|back line steps up too early') >= 0 &&
-            merged.comments.indexOf('Marius|agree, but watch the far side') >= 0,
+            merged.comments.indexOf('Joe|back line steps up too early') >= 0 &&
+            merged.comments.indexOf('Joe B|agree, but watch the far side') >= 0,
             JSON.stringify(merged.comments));
 
       /* and merging the same file twice must not duplicate anything */

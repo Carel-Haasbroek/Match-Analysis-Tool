@@ -32,11 +32,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (win, code) => win.webContents.executeJavaScript(code);
 
 const NOTES = [
-  { id: 'keep-1', time: 1, text: 'the one that stays', author: 'Carel',
-    comments: [{ id: 'k1', author: 'Carel', text: 'the one that stays', at: 1 }] },
-  { id: 'gone-1', time: 2, text: 'the one that goes', author: 'Carel',
-    comments: [{ id: 'g1', author: 'Carel', text: 'the one that goes', at: 2 },
-               { id: 'g2', author: 'Marius', text: 'and my reply to it', at: 3 }] }
+  { id: 'keep-1', time: 1, text: 'the one that stays', author: 'Joe',
+    comments: [{ id: 'k1', author: 'Joe', text: 'the one that stays', at: 1 }] },
+  { id: 'gone-1', time: 2, text: 'the one that goes', author: 'Joe',
+    comments: [{ id: 'g1', author: 'Joe', text: 'the one that goes', at: 2 },
+               { id: 'g2', author: 'Joe', text: 'and my reply to it', at: 3 }] }
 ];
 
 /* open the seeded session from the home screen */
@@ -56,7 +56,7 @@ app.whenReady().then(() => {
     try {
       await wait(1500);
       await run(win, `(async function(){
-        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Carel' }));
+        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Joe' }));
         await window.storage.set('vnotes:index', JSON.stringify([{
           key: ${JSON.stringify(KEY)}, kind:'file', label:'tiny.mp4', customName:'A session',
           fileName:'tiny.mp4', fileSize:${SIZE}, filePath:${JSON.stringify(VIDEO)},

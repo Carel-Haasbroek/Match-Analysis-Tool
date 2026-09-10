@@ -87,7 +87,7 @@ app.whenReady().then(() => {
     try {
       await wait(1500);
       await run(win, `(async function(){
-        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Carel' }));
+        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Joe' }));
         await window.storage.set('vnotes:index', ${JSON.stringify(JSON.stringify(LIB))});
         await window.storage.set('vnotes:loose.mp4_1', JSON.stringify([{ id:'a', time:1, text:'x' }]));
         await window.storage.set('vnotes:filed.mp4_2', JSON.stringify([{ id:'b', time:1, text:'y' }]));

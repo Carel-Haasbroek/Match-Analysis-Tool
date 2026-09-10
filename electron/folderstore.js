@@ -12,11 +12,11 @@
  *     library.<author>.json       the session index, one per coach
  *     Competition 2026/           a group folder, mirroring the app's folders
  *       Jack_1/
- *         notes.carel-7f3a.json   only this coach's app ever writes this file
- *         notes.marius-2b91.json  another coach's, sitting alongside
- *         deleted.carel-7f3a.json note ids this coach removed
- *         summary.carel-7f3a.md
- *         trash.carel-7f3a.json   deleted notes, kept
+ *         notes.joe-7f3a.json     only this coach's app ever writes this file
+ *         notes.joe-2b91.json     another coach's, sitting alongside
+ *         deleted.joe-7f3a.json   note ids this coach removed
+ *         summary.joe-7f3a.md
+ *         trash.joe-7f3a.json     deleted notes, kept
  *         session.json            written before this, still read
  *         drawings/
  *           1788593316500-jt19c.png
@@ -43,7 +43,7 @@ const TRASH_PREFIX = 'vnotes:trash:';
 const DATA_URL = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/;
 
 /* One coach's files. The patterns are loose on purpose: Drive and Dropbox fork a file
-   they cannot merge into "notes.carel (Carel's conflicted copy 2026-09-05).json", and a
+   they cannot merge into "notes.joe (Joe's conflicted copy 2026-09-05).json", and a
    fork that is never read is work that has quietly vanished. Adopting them costs
    nothing - they merge by id like any other author's file. */
 const NOTES_FILE = /^notes\..+\.json$/i;

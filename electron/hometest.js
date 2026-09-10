@@ -63,7 +63,7 @@ app.whenReady().then(() => {
     try {
       await wait(1500);
       await run(win, `(async function(){
-        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Carel' }));
+        await window.storage.set('vnotes:prefs', JSON.stringify({ userName: 'Joe' }));
         await window.storage.set('vnotes:index', ${JSON.stringify(JSON.stringify(LIB))});
       })()`);
       await wait(600);
@@ -295,7 +295,7 @@ app.whenReady().then(() => {
       })`);
       check('the gear opens settings', settings.open, JSON.stringify(settings.open));
       check('with the name, the themes and the backup buttons in it',
-            settings.who === 'Carel' && settings.themes === 8 &&
+            settings.who === 'Joe' && settings.themes === 8 &&
             settings.backup === 'Export all notes' && settings.inModal,
             JSON.stringify(settings));
       /* ---------- 5. help, from settings ---------- */

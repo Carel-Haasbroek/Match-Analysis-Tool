@@ -100,8 +100,8 @@ wherever you like and still be looking at the same session.
 
 ```
 Jack round 1/
-  notes.carel-7f3a.json     only Carel's app writes this
-  notes.marius-2b91.json    only Marius's app writes this
+  notes.joe-7f3a.json     only this coach's app writes this
+  notes.joe-2b91.json     another coach's, sitting alongside
   drawings/
 ```
 
@@ -134,6 +134,46 @@ Three consequences worth knowing:
   browser's own per-site storage, and the code that could read them is gone — `c1efaeb` is
   the last commit that still had it. If you need them, check that out, serve the folder over
   `http://`, use **Export all notes** there, then **Import backup** in the app.
+
+### Setting up a Google Drive vault
+
+The mechanics, once — for the coach who owns the folder, and for everyone joining it.
+
+**Set it up.** Install [Google Drive for Desktop](https://www.google.com/drive/download/)
+and sign in. Drive appears as its own drive letter, usually `G:`. Make a folder for the
+squad inside **My Drive** — say `G:\My Drive\Match notes` — then right-click it and turn on
+**Offline access → Available offline**. Drive streams by default, fetching files only when
+something asks for them, and a vault wants to be genuinely on disk: it reads with no
+network, and the folder is never briefly not there. Then, in the app,
+**Preferences → Vaults → Add a vault…** and point at it.
+
+**Share it.** Right-click the folder → **Share**, add each coach's Google account, and give
+them **Editor**. Viewer is not enough — their app has to write its own file in there.
+
+**Join it.** This is the step that catches people out: a folder somebody shares with you
+**does not appear on your machine on its own**. It lands in *Shared with me*, which Drive
+for Desktop does not sync. Open Drive in a browser, find the folder, right-click →
+**Organise → Add shortcut to Drive**, and put the shortcut in **My Drive**. Now it shows up
+under `G:\My Drive\` like anything else. Mark it available offline, then
+**Preferences → Vaults → Add a vault…** and pick it. Its sessions appear straight away;
+there is nothing to import.
+
+Then set your name under **Preferences → Who is commenting**. Nothing breaks without it —
+every machine writes its own file either way — but your comments are signed "me" until you
+do, which helps nobody else.
+
+**The video is not in the vault.** Notes, drawings and summaries are; the footage is not.
+Each coach keeps their own copy wherever they like, and a session is matched by the file's
+**name and byte size** — so the same file gives everyone the same session, while a
+re-encoded or renamed copy is a different one. YouTube sessions match on the video id and
+never have this problem.
+
+Two smaller things. A folder that has not finished syncing is listed as missing until it
+lands — wait, and reopen Preferences. And notes appear when a session is next opened rather
+than while you are watching it, so a coach working alongside you turns up on your next open.
+
+Dropbox and OneDrive work the same way. The equivalent of the shortcut step is whatever that
+client calls making a shared folder appear locally.
 
 ### Backing up
 
