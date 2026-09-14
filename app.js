@@ -2685,42 +2685,6 @@
       safeName(displayName()) + '-notes.json');
   });
 
-  $('import-btn').addEventListener('click', function(){ $('import-input').click(); });
-  $('import-input').addEventListener('change', function(e){
-    var f = e.target.files && e.target.files[0];
-    if (!f) return;
-    var reader = new FileReader();
-    reader.onload = function(){
-      try{
-        var data = JSON.parse(reader.result);
-        var incoming = Array.isArray(data) ? data : data.notes;
-        if (!Array.isArray(incoming)) throw new Error('bad format');
-        var res = mergeNoteLists(notes, incoming);
-        notes = res.notes;
-        persist(); renderNotes(); renderMarks();
-        if (res.addedNotes || res.addedComments){
-          var bits = [];
-          if (res.addedNotes) bits.push(countLabel(res.addedNotes, 'note', 'notes'));
-          if (res.addedComments) bits.push(countLabel(res.addedComments, 'comment', 'comments'));
-          setNotice('Added ' + bits.join(' and ') + '.');
-        } else {
-          setNotice('Everything in that file was already here.');
-        }
-        /* only fill an empty summary — never clobber thoughts already written */
-        if (typeof data.summary === 'string' && data.summary.trim() && !summaryValue.trim()){
-          summaryValue = data.summary;
-          summaryModalText.value = data.summary;
-          var k = summaryKey();
-          if (k) store.set(k, { text: data.summary, updated: Date.now() });
-        }
-      }catch(err){
-        setNotice('That file is not a notes export.');
-      }
-    };
-    reader.readAsText(f);
-    e.target.value = '';
-  });
-
   /* ---------- stopping on notes ---------- */
   /* Auto-pause and "play to next note" share one stop path. Detection lands up to a
      tick late, so we snap back to the note's exact timestamp — that is the frame the
