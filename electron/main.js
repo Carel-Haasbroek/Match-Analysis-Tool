@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, MenuItem, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -44,6 +44,37 @@ function createWindow(){
   win.removeMenu();
   win.loadURL('http://127.0.0.1:' + port + '/app.html');
   win.on('closed', () => { win = null; });
+
+  /* Right-click in a text field: spelling suggestions where Chromium found a misspelling,
+     plus the usual cut/copy/paste - Electron shows nothing on its own. */
+  win.webContents.on('context-menu', (event, params) => {
+    if (!params.isEditable) return;
+
+    const menu = new Menu();
+    if (params.misspelledWord){
+      for (const suggestion of params.dictionarySuggestions){
+        menu.append(new MenuItem({
+          label: suggestion,
+          click: () => win.webContents.replaceMisspelling(suggestion)
+        }));
+      }
+      if (params.dictionarySuggestions.length) menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({
+        label: 'Add to dictionary',
+        click: () => session.defaultSession.addWordToSpellCheckerDictionary(params.misspelledWord)
+      }));
+      menu.append(new MenuItem({ type: 'separator' }));
+    }
+    menu.append(new MenuItem({ label: 'Undo', role: 'undo', enabled: params.editFlags.canUndo }));
+    menu.append(new MenuItem({ label: 'Redo', role: 'redo', enabled: params.editFlags.canRedo }));
+    menu.append(new MenuItem({ type: 'separator' }));
+    menu.append(new MenuItem({ label: 'Cut', role: 'cut', enabled: params.editFlags.canCut }));
+    menu.append(new MenuItem({ label: 'Copy', role: 'copy', enabled: params.editFlags.canCopy }));
+    menu.append(new MenuItem({ label: 'Paste', role: 'paste', enabled: params.editFlags.canPaste }));
+    menu.append(new MenuItem({ type: 'separator' }));
+    menu.append(new MenuItem({ label: 'Select All', role: 'selectAll', enabled: params.editFlags.canSelectAll }));
+    menu.popup();
+  });
 }
 
 /* ---------- storage bridge: exactly the shape app.js already looks for ---------- */
@@ -190,6 +221,13 @@ app.whenReady().then(async () => {
     console.log('[vault] ' + v.name + '  ' + v.path +
                 (v.available ? '' : '  (NOT FOUND)') + (v.isDefault ? '  [default]' : ''));
   }
+  /* A dictionary-less locale (bare "en", or one Chromium has no dictionary for at all)
+     would otherwise leave the spellchecker quietly checking nothing. */
+  const locale = app.getLocale();
+  session.defaultSession.setSpellCheckerLanguages(
+    session.defaultSession.availableSpellCheckerLanguages.includes(locale) ? [locale] : ['en-US']
+  );
+
   http = createServer({ root: ROOT });
   port = await http.listen();
   createWindow();

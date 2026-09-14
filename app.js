@@ -780,6 +780,7 @@
     startClose.classList.toggle('hidden', !player);
     $('view-summary-btn').classList.add('hidden');
     renderRecent();
+    loadFolders().then(renderSessionTree);
   }
   function hideStart(){
     homeView.classList.add('hidden');
@@ -893,25 +894,22 @@
     return Object.keys(set).sort();
   }
 
-  /* The home page shows the few sessions you keep coming back to and nothing else.
-     Folders, searching, renaming and moving all live in the All sessions modal, which
-     is what took the clutter off the page. */
+  /* The recent list is a shortcut to the few sessions you keep coming back to.
+     Folders, searching, renaming and moving all live in the tree beside it. */
   var RECENT_ON_HOME = 8;
 
   function renderRecent(){
     renderHomeRecent();
-    if (sessionsModal.classList.contains('open')) renderSessionTree();
+    renderSessionTree();
   }
 
   function renderHomeRecent(){
     recentList.innerHTML = '';
-    var seeAll = $('see-all-btn');
     if (!library.length){
       var empty = document.createElement('div');
       empty.className = 'recent-empty';
       empty.textContent = 'Nothing yet. Open a video or a link and it shows up here.';
       recentList.appendChild(empty);
-      seeAll.classList.add('hidden');
       return;
     }
 
@@ -938,7 +936,7 @@
       main.appendChild(label);
       main.appendChild(meta);
 
-      /* a moved video is worth saying here even though fixing it is done in the modal */
+      /* a moved video is worth saying here even though fixing it is done in the tree */
       if (entry.missing && entry.filePath){
         row.classList.add('missing');
         var warn = document.createElement('div');
@@ -952,9 +950,6 @@
       row.addEventListener('click', function(){ openEntry(entry); });
       recentList.appendChild(row);
     });
-
-    seeAll.classList.toggle('hidden', library.length <= RECENT_ON_HOME);
-    seeAll.textContent = 'All ' + library.length + ' sessions →';
   }
 
   /* ---------- the sessions tree ---------- */
@@ -1112,6 +1107,17 @@
         collapsed[n.path] = !collapsed[n.path];
         renderSessionTree();
       });
+      head.addEventListener('contextmenu', function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var items = [{ label: n.isVaultRoot ? 'New folder' : 'New subfolder',
+                        action: function(){ newSubfolder(n); } }];
+        if (!n.isVaultRoot){
+          items.push({ label: 'Rename', action: function(){ renameFolder(n); } });
+          if (countIn(n) === 0) items.push({ label: 'Delete', action: function(){ removeFolder(n); } });
+        }
+        openCtxMenu(e.clientX, e.clientY, items);
+      });
       dropInto(head, n);
       host.appendChild(head);
       if (!open) return;
@@ -1207,6 +1213,16 @@
   /* ---------- making and changing folders ---------- */
   function foldersFor(vaultId){ return folderIndex[vaultId] || []; }
 
+  /* every folder that exists anywhere, for autocomplete - the vault a new folder
+     lands in isn't chosen until submit, so this can't scope to just one */
+  function allKnownFolders(){
+    var seen = [];
+    vaults.filter(function(v){ return v.available; }).forEach(function(v){
+      foldersFor(v.id).forEach(function(f){ if (seen.indexOf(f) < 0) seen.push(f); });
+    });
+    return seen.sort();
+  }
+
   function newFolder(){
     if (!DESKTOP.folderCreate) return;
     /* which vault only needs asking when there is more than one to choose from */
@@ -1222,7 +1238,8 @@
       placeholder: 'Competition 2026',
       choiceLabel: 'In which vault',
       choices: choices,
-      choice: defaultVault()
+      choice: defaultVault(),
+      suggestions: allKnownFolders()
     }).then(function(r){
       if (!r) return;
       var vaultId = choices.length ? r.choice : onlyVault();
@@ -1236,7 +1253,8 @@
     var was = n.folder;
     var leaf = was.split('/').pop();
 
-    askText({ title: 'Rename folder', label: 'Folder name', value: leaf }).then(function(r){
+    askText({ title: 'Rename folder', label: 'Folder name', value: leaf,
+              suggestions: foldersFor(n.vaultId) }).then(function(r){
       if (!r || r.text === leaf) return;
       var parent = was.split('/').slice(0, -1).join('/');
       var to = parent ? parent + '/' + r.text : r.text;
@@ -1265,6 +1283,23 @@
     Promise.resolve(DESKTOP.folderRemove(n.vaultId, n.folder)).then(function(ok){
       if (!ok){ setNotice('That folder still has sessions in it.'); return; }
       loadFolders().then(renderSessionTree);
+    });
+  }
+
+  /* right-click's "New subfolder" - and, on a vault's own row, "New folder", since
+     n.folder is '' there and this produces exactly a new top-level one */
+  function newSubfolder(n){
+    if (!DESKTOP.folderCreate) return;
+    askText({
+      title: n.isVaultRoot ? 'New folder' : 'New subfolder',
+      label: 'Folder name',
+      hint: 'Use / to nest.',
+      value: n.folder ? n.folder + '/' : '',
+      suggestions: foldersFor(n.vaultId)
+    }).then(function(r){
+      if (!r) return;
+      return Promise.resolve(DESKTOP.folderCreate(n.vaultId, r.text))
+        .then(loadFolders).then(renderSessionTree);
     });
   }
 
@@ -1415,7 +1450,8 @@
         var v = move.value;
         if (v === NEW_FOLDER_OPTION){
           askText({ title: 'New folder', label: 'Folder name',
-                    hint: 'Use / to nest.', value: folderOf(entry) }).then(function(r){
+                    hint: 'Use / to nest.', value: folderOf(entry),
+                    suggestions: foldersFor(entry.vault || onlyVault()) }).then(function(r){
             if (!r){ renderRecent(); return; }
             setEntryFolder(entry, r.text);
           });
@@ -1432,7 +1468,6 @@
       row.appendChild(burn);
       row.addEventListener('click', function(){
         if (main.querySelector('.recent-rename')) return;   /* mid-edit */
-        closeSessionsModal();
         openEntry(entry);
       });
       return row;
@@ -2046,7 +2081,6 @@
      so the two share a form rather than sitting in separate places; the clip key is the
      same one marking in and out produces, so the same segment twice is one session. */
   var newSessionModal = $('new-session-modal');
-  var sessionsModal = $('sessions-modal');
   var settingsModal = $('settings-modal');
 
   /* every modal here closes on its backdrop and on Escape, which the global key
@@ -2056,6 +2090,42 @@
     el.addEventListener('keydown', function(e){
       if (e.key === 'Escape'){ e.stopPropagation(); close(); }
     });
+  }
+
+  /* ---------- a small right-click menu, built fresh each time ---------- */
+  var ctxMenuEl = null;
+  function closeCtxMenu(){
+    if (ctxMenuEl){ ctxMenuEl.remove(); ctxMenuEl = null; }
+    document.removeEventListener('mousedown', ctxMenuOutside, true);
+    document.removeEventListener('keydown', ctxMenuEscape, true);
+  }
+  function ctxMenuOutside(e){ if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeCtxMenu(); }
+  function ctxMenuEscape(e){ if (e.key === 'Escape') closeCtxMenu(); }
+  /* items: [{ label, action }, ...] */
+  function openCtxMenu(x, y, items){
+    closeCtxMenu();
+    var el = document.createElement('div');
+    el.className = 'context-menu';
+    items.forEach(function(it){
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'context-menu-item';
+      row.textContent = it.label;
+      row.addEventListener('click', function(){ closeCtxMenu(); it.action(); });
+      el.appendChild(row);
+    });
+    document.body.appendChild(el);
+
+    var vw = window.innerWidth, vh = window.innerHeight, r = el.getBoundingClientRect();
+    el.style.left = Math.min(x, vw - r.width - 4) + 'px';
+    el.style.top = Math.min(y, vh - r.height - 4) + 'px';
+
+    ctxMenuEl = el;
+    /* deferred, so the mousedown that opened it doesn't immediately close it */
+    setTimeout(function(){
+      document.addEventListener('mousedown', ctxMenuOutside, true);
+      document.addEventListener('keydown', ctxMenuEscape, true);
+    }, 0);
   }
 
   /* ---------- asking for a line of text ---------- */
@@ -2089,6 +2159,14 @@
       sel.appendChild(o);
     });
     if (choices.length && opts.choice) sel.value = opts.choice;
+
+    var dl = $('ask-suggestions');
+    dl.innerHTML = '';
+    (opts.suggestions || []).forEach(function(f){
+      var o = document.createElement('option');
+      o.value = f;
+      dl.appendChild(o);
+    });
 
     $('ask-modal').classList.add('open');
     setTimeout(function(){ input.focus(); input.select(); }, 30);
@@ -2149,18 +2227,7 @@
     chooseVideo(null);
   });
 
-  function openSessionsModal(){
-    sessionsModal.classList.add('open');
-    loadFolders().then(renderSessionTree);
-    renderSessionTree();
-    setTimeout(function(){ $('session-filter').focus(); }, 30);
-  }
-  function closeSessionsModal(){ sessionsModal.classList.remove('open'); }
-  $('sessions-btn').addEventListener('click', openSessionsModal);
-  $('see-all-btn').addEventListener('click', openSessionsModal);
-  $('sessions-close').addEventListener('click', closeSessionsModal);
   if (DESKTOP.folderCreate) $('new-folder-btn').addEventListener('click', newFolder);
-  wireModal(sessionsModal, closeSessionsModal);
 
   /* Help sits over settings rather than replacing it, so closing it puts you back
      where you were rather than out on the home screen. */
@@ -2265,7 +2332,7 @@
     return loadVaults().then(function(){ return loadLibrary(); });
   }
 
-  /* The sessions modal used to name the one folder notes were in. With several vaults
+  /* This footer used to name the one folder notes were in. With several vaults
      a single path is a half-truth, so it points at the list instead. */
   function showVaultFooter(){
     var el = $('notes-folder');
@@ -2274,7 +2341,6 @@
     el.title = 'Open Preferences';
     el.classList.remove('hidden');
     el.onclick = function(){
-      closeSessionsModal();
       settingsModal.classList.add('open');
       loadVaults();
     };
