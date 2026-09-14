@@ -33,6 +33,9 @@
   var drawToolbar = $('draw-toolbar'), noteTextInput = $('note-text'), drawHint = $('draw-hint');
   var notesList = $('notes-list'), notesHeading = $('notes-heading');
   var summaryValue = '';
+  /* every OTHER coach's summary for the current session - read-only, never written by
+     this install; refreshed by loadSummary() */
+  var summaryOthers = [];
   var holdRange = $('hold-range'), holdValue = $('hold-value');
   var playerHud = $('player-hud'), nextNoteBtn = $('next-note-btn'), autoPauseBox = $('auto-pause');
   var noteView = $('note-view'), noteViewTime = $('note-view-time'), noteViewText = $('note-view-text');
@@ -3011,7 +3014,7 @@
           return store.get('vnotes:summary:' + key).then(function(cur){
             var have = cur && typeof cur.text === 'string' ? cur.text.trim() : '';
             if (!have) return store.set('vnotes:summary:' + key,
-              { text: data.summary, updated: Date.now() });
+              { text: data.summary, updated: Date.now(), author: userName });
           }).then(function(){ return added; });
         }
         return added;
@@ -3214,9 +3217,40 @@
   summaryModalText.addEventListener('blur', function(){
     if (summarySaveTimer){ clearTimeout(summarySaveTimer); summarySaveTimer = null;
       var k = summaryKey();
-      if (k) store.set(k, { text: summaryValue, updated: Date.now() });
+      if (k) store.set(k, { text: summaryValue, updated: Date.now(), author: userName });
     }
   });
+
+  /* every other coach's summary, read-only - yours is the only one this install
+     ever writes */
+  function renderSummaryOthers(){
+    var host = $('summary-others');
+    if (!host) return;
+    host.innerHTML = '';
+    host.classList.toggle('hidden', !summaryOthers.length);
+    summaryOthers.forEach(function(s){
+      var card = document.createElement('div');
+      card.className = 'summary-other';
+      var head = document.createElement('div');
+      head.className = 'summary-other-head';
+      var who = document.createElement('span');
+      who.className = 'summary-other-author';
+      who.textContent = s.author || 'Another coach';
+      head.appendChild(who);
+      if (s.updated){
+        var when = document.createElement('span');
+        when.className = 'summary-other-time';
+        when.textContent = relTime(s.updated);
+        head.appendChild(when);
+      }
+      card.appendChild(head);
+      var body = document.createElement('div');
+      body.className = 'summary-other-text';
+      body.textContent = s.text || '';
+      card.appendChild(body);
+      host.appendChild(card);
+    });
+  }
 
   function renderSummaryModalList(){
     var host = $('summary-modal-list');
@@ -3265,22 +3299,43 @@
     });
   }
 
-  /* ---------- per-video summary ---------- */
+  /* ---------- per-video summary, one per coach ---------- */
   /* Kept under its own key so the notes array is never touched by summary edits. */
   function summaryKey(){ return videoKey ? siblingKey(videoKey, 'vnotes:summary:') : null; }
+  function summariesKey(){ return videoKey ? siblingKey(videoKey, 'vnotes:summaries:') : null; }
 
   function loadSummary(){
     summaryValue = '';
+    summaryOthers = [];
     summaryModalText.value = '';
     setSummaryStatus('');
-    var k = summaryKey();
+    renderSummaryOthers();
+    var k = summaryKey(), sk = summariesKey();
     if (!k) return Promise.resolve();
-    return store.get(k).then(function(rec){
+    return store.get(sk).then(function(list){
       /* videoKey may have moved on while this was in flight */
       if (summaryKey() !== k) return;
-      summaryValue = (rec && typeof rec.text === 'string') ? rec.text : '';
+      list = Array.isArray(list) ? list : [];
+      var mine = list.filter(function(s){ return s.mine; })[0];
+      var others = list.filter(function(s){ return !s.mine; });
+
+      if (mine){
+        summaryValue = mine.text || '';
+        setSummaryStatus(mine.updated ? 'Last edited ' + relTime(mine.updated) : '');
+      } else if (others.length){
+        /* nothing of yours yet on this session - what's already here becomes your
+           own starting point, exactly once: the moment you have a file of your own,
+           this branch never runs again for this session. */
+        var best = others.reduce(function(a, b){
+          return (b.updated || 0) > (a.updated || 0) ? b : a;
+        });
+        summaryValue = best.text || '';
+        setSummaryStatus('From ' + (best.author || 'another coach') + ' · edit to make it yours');
+        store.set(k, { text: summaryValue, updated: Date.now(), author: userName });
+      }
       summaryModalText.value = summaryValue;
-      setSummaryStatus(rec && rec.updated ? 'Last edited ' + relTime(rec.updated) : '');
+      summaryOthers = others;
+      renderSummaryOthers();
     });
   }
 
@@ -3295,7 +3350,7 @@
       summarySaveTimer = null;
       var k = summaryKey();
       if (!k) return;
-      var rec = { text: summaryValue, updated: Date.now() };
+      var rec = { text: summaryValue, updated: Date.now(), author: userName };
       Promise.resolve(store.set(k, rec)).then(function(){
         setSummaryStatus('Saved · ' + store.label);
       });

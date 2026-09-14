@@ -37,6 +37,7 @@ const path = require('path');
 const INDEX_KEY = 'vnotes:index';
 const PREFS_KEY = 'vnotes:prefs';
 const SUMMARY_PREFIX = 'vnotes:summary:';
+const SUMMARIES_PREFIX = 'vnotes:summaries:';
 const TRASH_PREFIX = 'vnotes:trash:';
 
 /* data:image/png;base64,.... */
@@ -372,6 +373,12 @@ class FolderStore {
       return this._readSummaryAcross(dirs);
     }
 
+    if (key.startsWith(SUMMARIES_PREFIX)){
+      const dirs = this._allDirs(key.slice(SUMMARIES_PREFIX.length));
+      if (!dirs.length) return null;
+      return this._readAllSummaries(dirs);
+    }
+
     if (key.startsWith(TRASH_PREFIX)){
       const dirs = this._allDirs(key.slice(TRASH_PREFIX.length));
       if (!dirs.length) return null;
@@ -456,13 +463,46 @@ class FolderStore {
         if (!md) continue;
         const metaName = name.replace(/\.md$/i, '.meta.json');
         const meta = parseJson(readIfPresent(path.join(dir, metaName)));
-        const rec = { text: md.toString('utf8'), updated: (meta && meta.updated) || 0 };
+        const rec = { text: md.toString('utf8'), updated: (meta && meta.updated) || 0,
+                      author: (meta && meta.author) || '' };
         if (name === mineName){ if (!mine || rec.updated >= mine.updated) mine = rec; }
         else if (!best || rec.updated > best.updated) best = rec;
       }
     }
     const chosen = mine || best;
     return chosen ? JSON.stringify(chosen) : null;
+  }
+
+  /*
+   * Every coach's own summary, kept separate rather than picking a winner - the
+   * plural counterpart to the one above. Deduped by filename across the folders a
+   * session can span, newest copy winning, the same way a two-folder session already
+   * dedupes everything else.
+   */
+  _readAllSummaries(dirs){
+    const mineName = this._mine('summary', '.md');
+    const byFile = new Map();
+
+    for (const dir of dirs){
+      for (const name of listDir(dir)){
+        if (name !== 'summary.md' && !SUMMARY_FILE.test(name)) continue;
+        const md = readIfPresent(path.join(dir, name));
+        if (!md) continue;
+        const metaName = name.replace(/\.md$/i, '.meta.json');
+        const meta = parseJson(readIfPresent(path.join(dir, metaName)));
+        const rec = {
+          author: (meta && meta.author) || '',
+          text: md.toString('utf8'),
+          updated: (meta && meta.updated) || 0,
+          mine: name === mineName
+        };
+        const have = byFile.get(name);
+        if (!have || rec.updated >= have.updated) byFile.set(name, rec);
+      }
+    }
+    const list = Array.from(byFile.values());
+    list.sort((a, b) => (b.mine - a.mine) || (b.updated - a.updated));
+    return list.length ? JSON.stringify(list) : null;
   }
 
   _readSummary(dir){ return this._readSummaryAcross([dir]); }
@@ -522,7 +562,7 @@ class FolderStore {
       const dir = this.sessionDir(key.slice(SUMMARY_PREFIX.length), this._hintFor(key.slice(SUMMARY_PREFIX.length)));
       writeAtomic(path.join(dir, this._mine('summary', '.md')), rec.text || '');
       writeAtomic(path.join(dir, this._mine('summary', '.meta.json')),
-        JSON.stringify({ updated: rec.updated || Date.now() }, null, 2));
+        JSON.stringify({ updated: rec.updated || Date.now(), author: rec.author || '' }, null, 2));
       return true;
     }
 
