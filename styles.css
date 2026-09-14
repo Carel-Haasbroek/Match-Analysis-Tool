@@ -358,8 +358,8 @@ input[type=file]{ display:none; }
 .notes-panel{ width:330px; flex-shrink:0; border-left:1px solid var(--border);
   background:var(--panel); display:flex; flex-direction:column; min-height:0; }
 .notes-panel header{ display:flex; align-items:center; gap:8px; padding:14px 14px 10px;
-  border-bottom:1px solid var(--border); }
-.notes-panel header button{ padding:5px 9px; font-size:.78rem; }
+  border-bottom:1px solid var(--border); flex-wrap:wrap; row-gap:8px; }
+.notes-panel header button{ padding:5px 9px; font-size:.78rem; flex-shrink:0; }
 
 /* ---------- notes / summary tabs ---------- */
 .panel-tabs{ display:flex; gap:4px; }
@@ -402,8 +402,6 @@ input[type=file]{ display:none; }
 .note-item.current{ background:var(--accent-dim); border-color:var(--accent);
   box-shadow:0 0 14px rgba(255,77,157,.22); }
 .note-item.current .note-time{ text-shadow:0 0 12px rgba(255,77,157,.85); }
-.note-thumb{ width:68px; height:42px; object-fit:cover; border-radius:4px; flex-shrink:0;
-  border:1px solid var(--border); background:#000; cursor:zoom-in; }
 .note-body{ flex:1; min-width:0; }
 .note-time{ color:var(--accent); font-size:.8rem; font-weight:700; letter-spacing:.04em;
   text-shadow:0 0 10px rgba(255,77,157,.5); }
@@ -432,6 +430,8 @@ input[type=file]{ display:none; }
 .cmt-post{ display:none; padding:4px 9px; font-size:.74rem; }
 .cmt-add.ready .cmt-post{ display:inline-block; }
 
+.note-drawing-btn{ background:transparent; border:none; color:var(--text-dim); padding:3px 6px; font-size:1rem; }
+.note-drawing-btn:hover{ color:var(--accent-2); box-shadow:none; }
 .note-del{ background:transparent; border:none; color:var(--text-dim); padding:3px 6px; }
 .note-del:hover{ color:var(--danger); box-shadow:none; }
 
