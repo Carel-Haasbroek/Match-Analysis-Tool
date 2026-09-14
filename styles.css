@@ -475,6 +475,14 @@ input[type=file]{ display:none; }
   background:var(--field); border:1px solid var(--border); border-radius:6px; color:var(--text);
   font-family:inherit; font-size:.9rem; line-height:1.6; padding:12px 14px; }
 .summary-modal-write textarea::placeholder{ color:var(--text-dim); opacity:.75; }
+.summary-others{ margin-top:12px; padding-top:12px; border-top:1px solid var(--border);
+  flex-shrink:0; max-height:160px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
+.summary-other{ padding:8px 10px; border-radius:6px; background:var(--panel-2);
+  border:1px solid var(--border); }
+.summary-other-head{ display:flex; align-items:baseline; gap:8px; margin-bottom:3px; }
+.summary-other-author{ color:var(--accent-2); font-size:.74rem; font-weight:700; }
+.summary-other-time{ color:var(--text-dim); font-size:.72rem; }
+.summary-other-text{ color:var(--text); font-size:.82rem; line-height:1.5; white-space:pre-wrap; }
 .summary-modal-row{ display:flex; gap:10px; padding:8px 9px; border-radius:6px; cursor:pointer;
   align-items:flex-start; border:1px solid transparent; }
 .summary-modal-row:hover{ background:var(--panel-2); border-color:var(--border); }

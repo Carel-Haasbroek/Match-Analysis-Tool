@@ -115,10 +115,12 @@ Changes show when a session is next opened, not while you are watching it. Two c
 working on the same session at the same moment will each see the other's notes on their
 next open, which for match analysis is soon enough.
 
-The one thing that is not merged is a session's **summary**, because it is a single piece
-of free text rather than a list with ids. You get your own; if you have not written one you
-see whoever wrote most recently, and editing it makes it yours. Nobody's summary is ever
-overwritten by anybody else.
+A session's **summary** is not merged either, for the same reason a comment thread can be
+but free text can't: there's no list of ids to union. Instead each coach keeps their own -
+**View match summary** shows yours to write, and everyone else's underneath to read.
+The first time you open a session that already has a summary and you don't yet have one
+of your own, it's copied in as your starting point; edit it and it's yours from then on,
+and nobody's summary is ever overwritten by anybody else's edit.
 
 This folder used to sit beside whichever exe you ran, which sounded tidier than it was:
 installing the app while also running the portable build gave each its own separate notes,
