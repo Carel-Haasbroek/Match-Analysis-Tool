@@ -780,6 +780,7 @@
     startClose.classList.toggle('hidden', !player);
     $('view-summary-btn').classList.add('hidden');
     renderRecent();
+    loadFolders().then(renderSessionTree);
   }
   function hideStart(){
     homeView.classList.add('hidden');
@@ -893,25 +894,22 @@
     return Object.keys(set).sort();
   }
 
-  /* The home page shows the few sessions you keep coming back to and nothing else.
-     Folders, searching, renaming and moving all live in the All sessions modal, which
-     is what took the clutter off the page. */
+  /* The recent list is a shortcut to the few sessions you keep coming back to.
+     Folders, searching, renaming and moving all live in the tree beside it. */
   var RECENT_ON_HOME = 8;
 
   function renderRecent(){
     renderHomeRecent();
-    if (sessionsModal.classList.contains('open')) renderSessionTree();
+    renderSessionTree();
   }
 
   function renderHomeRecent(){
     recentList.innerHTML = '';
-    var seeAll = $('see-all-btn');
     if (!library.length){
       var empty = document.createElement('div');
       empty.className = 'recent-empty';
       empty.textContent = 'Nothing yet. Open a video or a link and it shows up here.';
       recentList.appendChild(empty);
-      seeAll.classList.add('hidden');
       return;
     }
 
@@ -938,7 +936,7 @@
       main.appendChild(label);
       main.appendChild(meta);
 
-      /* a moved video is worth saying here even though fixing it is done in the modal */
+      /* a moved video is worth saying here even though fixing it is done in the tree */
       if (entry.missing && entry.filePath){
         row.classList.add('missing');
         var warn = document.createElement('div');
@@ -952,9 +950,6 @@
       row.addEventListener('click', function(){ openEntry(entry); });
       recentList.appendChild(row);
     });
-
-    seeAll.classList.toggle('hidden', library.length <= RECENT_ON_HOME);
-    seeAll.textContent = 'All ' + library.length + ' sessions →';
   }
 
   /* ---------- the sessions tree ---------- */
@@ -1473,7 +1468,6 @@
       row.appendChild(burn);
       row.addEventListener('click', function(){
         if (main.querySelector('.recent-rename')) return;   /* mid-edit */
-        closeSessionsModal();
         openEntry(entry);
       });
       return row;
@@ -2087,7 +2081,6 @@
      so the two share a form rather than sitting in separate places; the clip key is the
      same one marking in and out produces, so the same segment twice is one session. */
   var newSessionModal = $('new-session-modal');
-  var sessionsModal = $('sessions-modal');
   var settingsModal = $('settings-modal');
 
   /* every modal here closes on its backdrop and on Escape, which the global key
@@ -2234,18 +2227,7 @@
     chooseVideo(null);
   });
 
-  function openSessionsModal(){
-    sessionsModal.classList.add('open');
-    loadFolders().then(renderSessionTree);
-    renderSessionTree();
-    setTimeout(function(){ $('session-filter').focus(); }, 30);
-  }
-  function closeSessionsModal(){ sessionsModal.classList.remove('open'); }
-  $('sessions-btn').addEventListener('click', openSessionsModal);
-  $('see-all-btn').addEventListener('click', openSessionsModal);
-  $('sessions-close').addEventListener('click', closeSessionsModal);
   if (DESKTOP.folderCreate) $('new-folder-btn').addEventListener('click', newFolder);
-  wireModal(sessionsModal, closeSessionsModal);
 
   /* Help sits over settings rather than replacing it, so closing it puts you back
      where you were rather than out on the home screen. */
@@ -2350,7 +2332,7 @@
     return loadVaults().then(function(){ return loadLibrary(); });
   }
 
-  /* The sessions modal used to name the one folder notes were in. With several vaults
+  /* This footer used to name the one folder notes were in. With several vaults
      a single path is a half-truth, so it points at the list instead. */
   function showVaultFooter(){
     var el = $('notes-folder');
@@ -2359,7 +2341,6 @@
     el.title = 'Open Preferences';
     el.classList.remove('hidden');
     el.onclick = function(){
-      closeSessionsModal();
       settingsModal.classList.add('open');
       loadVaults();
     };

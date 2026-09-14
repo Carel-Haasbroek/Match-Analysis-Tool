@@ -11,7 +11,6 @@
   <header class="topbar">
     <h1>Video Notes</h1>
     <div class="sep"></div>
-    <button type="button" id="sessions-btn">All sessions</button>
     <button type="button" id="recent-btn">Home</button>
     <span class="file-name mono" id="file-name"></span>
     <button type="button" class="hidden" id="view-summary-btn" disabled>View match summary</button>
@@ -29,14 +28,28 @@
         <button type="button" class="hidden" id="start-close">Back to the video</button>
       </div>
 
-      <section class="home-sessions">
-        <header class="home-sessions-head">
-          <h3>Recent</h3>
-          <span class="grow"></span>
-          <button type="button" class="link-btn hidden" id="see-all-btn"></button>
-        </header>
-        <div class="recent-list" id="recent-list"></div>
-      </section>
+      <div class="home-columns">
+        <section class="home-tree-col sessions-panel">
+          <header class="sessions-head">
+            <h2>Sessions</h2>
+            <input type="search" id="session-filter" placeholder="Search sessions and folders"
+                   aria-label="Search sessions">
+            <button type="button" id="new-folder-btn">New folder&hellip;</button>
+          </header>
+          <div class="sessions-tree" id="sessions-tree"></div>
+          <footer class="sessions-foot">
+            <span class="notes-folder mono hidden" id="notes-folder"
+                  title="Where your notes are kept - click to open it"></span>
+          </footer>
+        </section>
+
+        <section class="home-recent-col home-sessions">
+          <header class="home-sessions-head">
+            <h3>Recent</h3>
+          </header>
+          <div class="recent-list" id="recent-list"></div>
+        </section>
+      </div>
     </div>
     <span class="app-version mono" id="app-version"></span>
   </main>
@@ -289,24 +302,6 @@
       </div>
     </form>
     <p class="seg-hint">Your notes stay on this device &mdash; nothing is uploaded.</p>
-  </div>
-</div>
-
-<div class="lightbox" id="sessions-modal">
-  <div class="sessions-panel">
-    <header class="sessions-head">
-      <h2>All sessions</h2>
-      <input type="search" id="session-filter" placeholder="Search sessions and folders"
-             aria-label="Search sessions">
-      <button type="button" id="new-folder-btn">New folder&hellip;</button>
-      <span class="grow"></span>
-      <button type="button" id="sessions-close">Close</button>
-    </header>
-    <div class="sessions-tree" id="sessions-tree"></div>
-    <footer class="sessions-foot">
-      <span class="notes-folder mono hidden" id="notes-folder"
-            title="Where your notes are kept - click to open it"></span>
-    </footer>
   </div>
 </div>
 
