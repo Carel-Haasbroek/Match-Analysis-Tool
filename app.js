@@ -32,7 +32,7 @@
   var timeDisplay = $('time-display'), markBtn = $('mark-btn');
   var drawToolbar = $('draw-toolbar'), noteTextInput = $('note-text'), drawHint = $('draw-hint');
   var notesList = $('notes-list'), notesHeading = $('notes-heading');
-  var summaryText = $('summary-text');
+  var summaryValue = '';
   var holdRange = $('hold-range'), holdValue = $('hold-value');
   var playerHud = $('player-hud'), nextNoteBtn = $('next-note-btn'), autoPauseBox = $('auto-pause');
   var noteView = $('note-view'), noteViewTime = $('note-view-time'), noteViewText = $('note-view-text');
@@ -49,11 +49,11 @@
   var hasFrame = false, reviewNote = null, overlayKey = null;
   var overlayTimer = null, overlayEndsAt = 0, overlayRemaining = 0, lastSyncTime = 0;
   var autoPause = false, playTarget = null, panelNoteId = null, notePanelOpen = true;
+  var hudOpen = true;
   var volume = 1, muted = false, theme = '';
   var rotation = 0, rate = 1;
   var RATES = [1, 0.5, 0.25];
   var hudIdleTimer = null;
-  var activePane = 'notes';
 
   /* Who is commenting. Asked for at first startup and put on every note this person
      adds, so several coaches can annotate one video and stay distinguishable. */
@@ -778,11 +778,13 @@
     homeView.classList.remove('hidden');
     workspace.classList.add('hidden');
     startClose.classList.toggle('hidden', !player);
+    $('view-summary-btn').classList.add('hidden');
     renderRecent();
   }
   function hideStart(){
     homeView.classList.add('hidden');
     workspace.classList.remove('hidden');
+    $('view-summary-btn').classList.remove('hidden');
   }
 
   $('recent-btn').addEventListener('click', showStart);
@@ -1652,6 +1654,7 @@
       overlayHold: overlayHold,
       autoPause: autoPause,
       notePanelOpen: notePanelOpen,
+      hudOpen: hudOpen,
       volume: volume,
       muted: muted,
       theme: theme,
@@ -1683,6 +1686,7 @@
       autoPause = !!p.autoPause;
       autoPauseBox.checked = autoPause;
       applyNotePanelOpen(p.notePanelOpen !== false, false);
+      applyHudOpen(p.hudOpen !== false, false);
       volume = (typeof p.volume === 'number') ? Math.min(1, Math.max(0, p.volume)) : 1;
       muted = !!p.muted;
       applySound();
@@ -2427,11 +2431,10 @@
   function renderNotes(){
     notesList.innerHTML = '';
     notesHeading.textContent = notes.length ? 'Notes (' + notes.length + ')' : 'Notes';
-    if (activePane === 'summary') renderSummaryNotes();
     if (!notes.length){
       var empty = document.createElement('div');
       empty.className = 'note-empty';
-      empty.textContent = 'No notes yet. Pause where you want, then click "Mark this moment" to draw on the frame and save it.';
+      empty.textContent = 'No notes yet. Pause where you want, then click "Create Note" to draw on the frame and save it.';
       notesList.appendChild(empty);
       refreshStatus();
       return;
@@ -2668,7 +2671,7 @@
     if (!notes.length){ setNotice('Nothing to export yet.'); return; }
     var payload = {
       video: displayName(),
-      summary: summaryText.value || '',
+      summary: summaryValue || '',
       source: source ? {
         kind: source.kind,
         videoId: source.videoId || null,
@@ -2704,8 +2707,9 @@
           setNotice('Everything in that file was already here.');
         }
         /* only fill an empty summary — never clobber thoughts already written */
-        if (typeof data.summary === 'string' && data.summary.trim() && !summaryText.value.trim()){
-          summaryText.value = data.summary;
+        if (typeof data.summary === 'string' && data.summary.trim() && !summaryValue.trim()){
+          summaryValue = data.summary;
+          summaryModalText.value = data.summary;
           var k = summaryKey();
           if (k) store.set(k, { text: data.summary, updated: Date.now() });
         }
@@ -2824,7 +2828,22 @@
     applyNotePanelOpen(!notePanelOpen, true);
   });
 
-  /* ---------- HUD idle fade ---------- */
+  /* ---------- HUD collapse: a manual choice, and an automatic fade ---------- */
+  /* Manual: the chevron toggles this, and it's remembered like the note strip's. */
+  function applyHudOpen(open, save){
+    hudOpen = !!open;
+    playerHud.classList.toggle('collapsed', !hudOpen);
+    var btn = $('hud-toggle');
+    btn.setAttribute('aria-expanded', hudOpen ? 'true' : 'false');
+    btn.title = hudOpen ? 'Collapse the controls' : 'Show the controls';
+    if (save) savePrefs();
+  }
+  $('hud-toggle').addEventListener('click', function(){
+    applyHudOpen(!hudOpen, true);
+  });
+
+  /* Automatic: fades on its own once the cursor stops moving or wanders away from it,
+     regardless of the manual choice above - reappears the moment it's needed again. */
   function showHud(){
     playerHud.classList.remove('idle');
     if (hudIdleTimer){ clearTimeout(hudIdleTimer); hudIdleTimer = null; }
@@ -2833,12 +2852,10 @@
     showHud();
     hudIdleTimer = setTimeout(function(){
       hudIdleTimer = null;
-      if (player && !player.isPaused() && !drawing) playerHud.classList.add('idle');
+      if (player && !drawing) playerHud.classList.add('idle');
     }, 2000);
   }
-  videoWrap.addEventListener('pointermove', function(){
-    if (player && !player.isPaused()) hudIdleSoon(); else showHud();
-  });
+  videoWrap.addEventListener('pointermove', hudIdleSoon);
 
 
   /* ---------- setting in/out and making a clip ---------- */
@@ -2902,14 +2919,14 @@
       sourceUrl: 'https://www.youtube.com/watch?v=' + source.videoId +
                  '&t=' + Math.floor(seg.start),
       segment: { start: seg.start, end: seg.end },
-      summary: summaryText.value || '',
+      summary: summaryValue || '',
       notes: notes                       /* times are relative to segment.start */
     };
   }
 
   $('share-clip-btn').addEventListener('click', function(){
     if (!isClip()){ setNotice('Only a clip can be shared this way.'); return; }
-    if (!notes.length && !summaryText.value.trim()){
+    if (!notes.length && !summaryValue.trim()){
       setNotice('Add a note or a summary before sharing this clip.');
       return;
     }
@@ -3144,8 +3161,6 @@
   /* ---------- summary modal ---------- */
   function openSummaryModal(){
     $('summary-modal-sub').textContent = displayName();
-    summaryModalText.value = summaryText.value;
-    $('summary-modal-status').textContent = $('summary-status').textContent;
     renderSummaryModalList();
     highlightCurrentNote();
     summaryModal.classList.add('open');
@@ -3161,11 +3176,16 @@
     if (e.target === summaryModal) closeSummaryModal();
   });
 
-  /* One summary, two boxes — mirror the text so neither can go stale. */
   summaryModalText.addEventListener('input', function(){
-    summaryText.value = this.value;
+    summaryValue = this.value;
     queueSummarySave();
     $('summary-modal-status').textContent = 'Saving…';
+  });
+  summaryModalText.addEventListener('blur', function(){
+    if (summarySaveTimer){ clearTimeout(summarySaveTimer); summarySaveTimer = null;
+      var k = summaryKey();
+      if (k) store.set(k, { text: summaryValue, updated: Date.now() });
+    }
   });
 
   function renderSummaryModalList(){
@@ -3215,28 +3235,12 @@
     });
   }
 
-  /* ---------- notes / summary tabs ---------- */
-  function showPane(name){
-    activePane = name;
-    document.querySelectorAll('.panel-tab').forEach(function(b){
-      var on = b.dataset.pane === name;
-      b.classList.toggle('selected', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    $('pane-notes').classList.toggle('hidden', name !== 'notes');
-    $('pane-summary').classList.toggle('hidden', name !== 'summary');
-    if (name === 'summary') renderSummaryNotes();
-  }
-  document.querySelectorAll('.panel-tab').forEach(function(b){
-    b.addEventListener('click', function(){ showPane(b.dataset.pane); });
-  });
-
   /* ---------- per-video summary ---------- */
   /* Kept under its own key so the notes array is never touched by summary edits. */
   function summaryKey(){ return videoKey ? siblingKey(videoKey, 'vnotes:summary:') : null; }
 
   function loadSummary(){
-    summaryText.value = '';
+    summaryValue = '';
     summaryModalText.value = '';
     setSummaryStatus('');
     var k = summaryKey();
@@ -3244,15 +3248,14 @@
     return store.get(k).then(function(rec){
       /* videoKey may have moved on while this was in flight */
       if (summaryKey() !== k) return;
-      summaryText.value = (rec && typeof rec.text === 'string') ? rec.text : '';
-      summaryModalText.value = summaryText.value;
+      summaryValue = (rec && typeof rec.text === 'string') ? rec.text : '';
+      summaryModalText.value = summaryValue;
       setSummaryStatus(rec && rec.updated ? 'Last edited ' + relTime(rec.updated) : '');
     });
   }
 
   var summarySaveTimer = null;
   function setSummaryStatus(msg){
-    $('summary-status').textContent = msg;
     $('summary-modal-status').textContent = msg;
   }
   function queueSummarySave(){
@@ -3262,56 +3265,11 @@
       summarySaveTimer = null;
       var k = summaryKey();
       if (!k) return;
-      var rec = { text: summaryText.value, updated: Date.now() };
+      var rec = { text: summaryValue, updated: Date.now() };
       Promise.resolve(store.set(k, rec)).then(function(){
         setSummaryStatus('Saved · ' + store.label);
       });
     }, 600);
-  }
-  summaryText.addEventListener('input', function(){
-    summaryModalText.value = summaryText.value;
-    queueSummarySave();
-  });
-  summaryText.addEventListener('blur', function(){
-    if (summarySaveTimer){ clearTimeout(summarySaveTimer); summarySaveTimer = null;
-      var k = summaryKey();
-      if (k) store.set(k, { text: summaryText.value, updated: Date.now() });
-    }
-  });
-
-  /* The rundown of every note on this video, newest logic same as the list: click to jump. */
-  function renderSummaryNotes(){
-    var host = $('summary-notes');
-    host.innerHTML = '';
-    if (!notes.length){
-      var empty = document.createElement('div');
-      empty.className = 'summary-empty';
-      empty.textContent = 'No notes on this video yet. Marked moments will be listed here.';
-      host.appendChild(empty);
-      return;
-    }
-    notes.forEach(function(note){
-      var row = document.createElement('div');
-      row.className = 'summary-line';
-
-      var t = document.createElement('span');
-      t.className = 't';
-      t.textContent = fmt(note.time);
-
-      var lines = noteLines(note);
-      var s = document.createElement('span');
-      s.className = 's' + (lines.length ? '' : ' muted');
-      if (!lines.length) s.textContent = 'Drawing only';
-      else lines.forEach(function(l){
-        var d = document.createElement('div');
-        d.textContent = l;
-        s.appendChild(d);
-      });
-
-      row.appendChild(t); row.appendChild(s);
-      row.addEventListener('click', function(){ jumpTo(note.time, note); });
-      host.appendChild(row);
-    });
   }
 
   /* ---------- whole-library backup / restore ---------- */
