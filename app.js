@@ -1207,6 +1207,16 @@
   /* ---------- making and changing folders ---------- */
   function foldersFor(vaultId){ return folderIndex[vaultId] || []; }
 
+  /* every folder that exists anywhere, for autocomplete - the vault a new folder
+     lands in isn't chosen until submit, so this can't scope to just one */
+  function allKnownFolders(){
+    var seen = [];
+    vaults.filter(function(v){ return v.available; }).forEach(function(v){
+      foldersFor(v.id).forEach(function(f){ if (seen.indexOf(f) < 0) seen.push(f); });
+    });
+    return seen.sort();
+  }
+
   function newFolder(){
     if (!DESKTOP.folderCreate) return;
     /* which vault only needs asking when there is more than one to choose from */
@@ -1222,7 +1232,8 @@
       placeholder: 'Competition 2026',
       choiceLabel: 'In which vault',
       choices: choices,
-      choice: defaultVault()
+      choice: defaultVault(),
+      suggestions: allKnownFolders()
     }).then(function(r){
       if (!r) return;
       var vaultId = choices.length ? r.choice : onlyVault();
@@ -1236,7 +1247,8 @@
     var was = n.folder;
     var leaf = was.split('/').pop();
 
-    askText({ title: 'Rename folder', label: 'Folder name', value: leaf }).then(function(r){
+    askText({ title: 'Rename folder', label: 'Folder name', value: leaf,
+              suggestions: foldersFor(n.vaultId) }).then(function(r){
       if (!r || r.text === leaf) return;
       var parent = was.split('/').slice(0, -1).join('/');
       var to = parent ? parent + '/' + r.text : r.text;
@@ -1415,7 +1427,8 @@
         var v = move.value;
         if (v === NEW_FOLDER_OPTION){
           askText({ title: 'New folder', label: 'Folder name',
-                    hint: 'Use / to nest.', value: folderOf(entry) }).then(function(r){
+                    hint: 'Use / to nest.', value: folderOf(entry),
+                    suggestions: foldersFor(entry.vault || onlyVault()) }).then(function(r){
             if (!r){ renderRecent(); return; }
             setEntryFolder(entry, r.text);
           });
@@ -2089,6 +2102,14 @@
       sel.appendChild(o);
     });
     if (choices.length && opts.choice) sel.value = opts.choice;
+
+    var dl = $('ask-suggestions');
+    dl.innerHTML = '';
+    (opts.suggestions || []).forEach(function(f){
+      var o = document.createElement('option');
+      o.value = f;
+      dl.appendChild(o);
+    });
 
     $('ask-modal').classList.add('open');
     setTimeout(function(){ input.focus(); input.select(); }, 30);
