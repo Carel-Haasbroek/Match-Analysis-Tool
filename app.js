@@ -1727,7 +1727,7 @@
       comments: first ? [{ id: uid(), author: userName, text: first, at: Date.now() }] : []
     };
     /* Shapes are recorded for every source, so any note can be replayed over live
-       video. `image` keeps its old meaning: the thumbnail and lightbox still read it. */
+       video. `image` keeps its old meaning: the lightbox and summary view still read it. */
     note.shapes = shapes;
     note.canvasW = canvas.width;
     note.canvasH = canvas.height;
@@ -2443,12 +2443,6 @@
       item.className = 'note-item' + (note.id === panelNoteId ? ' current' : '');
       item.dataset.noteId = note.id;
 
-      var thumb = document.createElement('img');
-      thumb.className = 'note-thumb';
-      thumb.src = note.image;
-      thumb.alt = 'Drawing at ' + fmt(note.time);
-      thumb.addEventListener('click', function(e){ e.stopPropagation(); openLightbox(note); });
-
       var body = document.createElement('div');
       body.className = 'note-body';
       var t = document.createElement('div');
@@ -2466,13 +2460,19 @@
       thread.forEach(function(c){ body.appendChild(commentRow(note, c)); });
       body.appendChild(commentComposer(note));
 
+      var view = document.createElement('button');
+      view.className = 'note-drawing-btn';
+      view.textContent = '⛶';
+      view.title = 'View drawing';
+      view.addEventListener('click', function(e){ e.stopPropagation(); openLightbox(note); });
+
       var del = document.createElement('button');
       del.className = 'note-del';
       del.textContent = '✕';
       del.title = 'Delete note';
       del.addEventListener('click', function(e){ e.stopPropagation(); removeNote(note.id); });
 
-      item.appendChild(thumb); item.appendChild(body); item.appendChild(del);
+      item.appendChild(body); item.appendChild(view); item.appendChild(del);
       item.addEventListener('click', function(){ jumpTo(note.time, note); });
       notesList.appendChild(item);
     });
