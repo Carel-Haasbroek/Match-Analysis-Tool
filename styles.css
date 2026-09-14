@@ -102,7 +102,7 @@ input[type=file]{ display:none; }
 
 /* ---------- floating player controls ---------- */
 .player-hud{ position:absolute; right:10px; bottom:calc(var(--note-h) + 10px); z-index:5;
-  display:flex; align-items:center; gap:6px; padding:6px 8px;
+  display:flex; align-items:center; gap:6px; padding:6px 8px; max-width:calc(100% - 20px);
   border-radius:10px; border:1px solid rgba(255,255,255,.12);
   background:rgba(12,8,22,.72);
   backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
@@ -112,8 +112,34 @@ input[type=file]{ display:none; }
 .video-wrap:has(.note-view.hidden) .player-hud,
 .video-wrap:has(.note-view.collapsed) .player-hud{ bottom:10px; }
 .player-hud.idle{ opacity:0; pointer-events:none; }
-.video-wrap:hover .player-hud{ opacity:1; pointer-events:auto; }
+.player-hud:hover{ opacity:1; pointer-events:auto; }
 .player-hud.hidden{ display:none; }
+
+.hud-controls{ display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  transition:opacity .18s ease; }
+/* The pill's own chrome disappears, but the row keeps its width and the toggle stays
+   put - collapsing must not walk the toggle into whatever corner the content leaves
+   behind, which for a YouTube video is exactly where its own controls live. */
+.player-hud.collapsed{ border-color:transparent; background:transparent;
+  box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none; pointer-events:none; }
+.player-hud.collapsed .hud-controls{ opacity:0; visibility:hidden; pointer-events:none; }
+.player-hud.collapsed .hud-toggle{ pointer-events:auto; }
+
+.hud-toggle{ width:22px; height:22px; padding:0; flex-shrink:0;
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:6px; border:1px solid rgba(255,255,255,.14);
+  background:rgba(18,13,31,.62); color:var(--text); }
+.hud-toggle:hover{ border-color:var(--accent); color:var(--accent); }
+.hud-toggle svg{ width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2;
+  stroke-linecap:round; stroke-linejoin:round; transition:transform .22s ease; }
+.player-hud.collapsed .hud-toggle svg{ transform:rotate(180deg); }
+.player-hud.collapsed .hud-toggle{ background:rgba(12,8,22,.72); border-color:rgba(255,255,255,.12);
+  backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); box-shadow:0 6px 20px rgba(0,0,0,.5); }
+
+.hud-sep{ width:1px; align-self:stretch; margin:2px 0; background:rgba(255,255,255,.14); flex-shrink:0; }
+.hud-switch .switch-label{ font-size:.78rem; }
+.hud-hold input[type=range]{ width:80px; }
+.hud-mark{ padding:6px 12px; font-size:.78rem; flex-shrink:0; }
 
 .hud-btn{ width:30px; height:30px; padding:0; flex-shrink:0;
   display:inline-flex; align-items:center; justify-content:center;
@@ -361,38 +387,20 @@ input[type=file]{ display:none; }
   border-bottom:1px solid var(--border); flex-wrap:wrap; row-gap:8px; }
 .notes-panel header button{ padding:5px 9px; font-size:.78rem; flex-shrink:0; }
 
-/* ---------- notes / summary tabs ---------- */
+/* ---------- notes panel heading ---------- */
 .panel-tabs{ display:flex; gap:4px; }
 .panel-tab{ font-size:.74rem; font-weight:700; letter-spacing:.13em; text-transform:uppercase;
   padding:6px 10px; border-radius:6px; background:transparent; border:1px solid transparent;
   color:var(--text-dim); }
-.panel-tab:hover:not(.selected){ color:var(--text); box-shadow:none; }
 .panel-tab.selected{ color:var(--accent-2); background:var(--accent-2-dim);
   border-color:rgba(60,232,224,.4); }
 
 .pane{ flex:1; min-height:0; display:flex; flex-direction:column; }
-.pane.hidden{ display:none; }
 .notes-list{ flex:1; overflow-y:auto; padding:8px; }
 
-/* ---------- summary ---------- */
-#pane-summary{ overflow-y:auto; padding:12px 14px 14px; gap:16px; }
-.summary-section h3{ font-size:.72rem; font-weight:700; margin:0 0 8px; color:var(--accent-2);
-  text-transform:uppercase; letter-spacing:.16em; }
-.summary-section + .summary-section{ margin-top:16px; }
-.summary-input{ display:flex; flex-direction:column; flex:1; min-height:0; }
-.summary-notes{ display:flex; flex-direction:column; gap:1px; }
+/* shared by the notes list's empty state and the summary modal's */
 .summary-empty{ color:var(--text-dim); font-size:.82rem; line-height:1.55; }
-.summary-line{ display:flex; gap:9px; align-items:baseline; padding:6px 8px; border-radius:5px;
-  cursor:pointer; border:1px solid transparent; }
-.summary-line:hover{ background:var(--panel-2); border-color:var(--border); }
-.summary-line .t{ color:var(--accent); font-size:.78rem; font-weight:700; flex-shrink:0;
-  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
-.summary-line .s{ color:var(--text); font-size:.82rem; line-height:1.45; }
-.summary-line .s.muted{ color:var(--text-dim); font-style:italic; }
-#summary-text{ width:100%; flex:1; min-height:150px; resize:vertical; background:var(--field);
-  border:1px solid var(--border); border-radius:6px; color:var(--text); font-family:inherit;
-  font-size:.87rem; line-height:1.6; padding:10px 12px; }
-#summary-text::placeholder{ color:var(--text-dim); opacity:.75; }
+/* shared by the summary modal's save status */
 .summary-status{ color:var(--text-dim); font-size:.74rem; margin-top:6px; min-height:1em; }
 .note-empty{ color:var(--text-dim); font-size:.85rem; padding:14px; line-height:1.55; }
 .note-item{ display:flex; gap:10px; padding:8px; border-radius:6px; cursor:pointer; align-items:flex-start;

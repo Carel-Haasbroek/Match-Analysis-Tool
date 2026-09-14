@@ -232,10 +232,12 @@ letting it happen quietly.
 
 ## Using it
 
-**Marking a moment** — pause where you want, click **Mark this moment**, draw on the frame
+**Marking a moment** — pause where you want, click **Create Note**, draw on the frame
 (pen, arrow or box, twelve colours plus a custom picker), optionally type a note, and save.
 
-**Playback** — controls float in the bottom-right of the player:
+**Playback** — controls float in the bottom-right of the player, and fade out of the way
+once the cursor sits still or leaves them; move the mouse, or click the chevron on top of
+the controls, to bring them back or to collapse them yourself:
 
 | | |
 |---|---|
@@ -245,16 +247,18 @@ letting it happen quietly.
 | Speed | cycles 1× → 0.5× → 0.25× |
 | Mute / volume | also <kbd>M</kbd> |
 | Rotate | also <kbd>R</kbd> — 90° at a time, remembered per session, for footage shot sideways |
+| Pause at notes | stops playback on each marked moment |
+| Hold | how long a drawing stays on screen, from a flash to two seconds |
+| Create Note | pause, then draw and write on the frame |
 
 **While you watch**, each drawing reappears as playback reaches its moment and clears again
-shortly after — the **Hold** slider sets how long, from a flash to two seconds. The note's
-text shows across the bottom of the picture; the chevron collapses it, and reaching the next
-note opens it again. **Pause at notes** in the top bar stops playback on each marked moment.
+shortly after, for as long as **Hold** is set to. The note's text shows across the bottom of
+the picture; the chevron collapses it, and reaching the next note opens it again.
 
 **The notes panel** lists every mark, highlights the one you've most recently reached, and
-scrolls to keep it in view. Click any note to jump there. The **Summary** tab holds a
-rundown of every note plus your own written thoughts on the match, and **View summary**
-opens both side by side.
+scrolls to keep it in view. Click any note to jump there. **View match summary**, next to the
+video's name at the top, holds a rundown of every note alongside your own written thoughts on
+the match, and is where you write and edit that summary.
 
 **Several coaches on one video** — the first time you open the app it asks for your name,
 and everything you write is signed with it. Every marked moment holds a thread rather than a

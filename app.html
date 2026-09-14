@@ -14,6 +14,7 @@
     <button type="button" id="sessions-btn">All sessions</button>
     <button type="button" id="recent-btn">Home</button>
     <span class="file-name mono" id="file-name"></span>
+    <button type="button" class="hidden" id="view-summary-btn" disabled>View match summary</button>
     <span class="status" id="status"></span>
     <button type="button" id="settings-btn"
             title="Your name, the look, vaults, backups and help">Preferences</button>
@@ -51,6 +52,12 @@
         </div>
 
         <div class="player-hud" id="player-hud">
+          <button type="button" class="hud-toggle" id="hud-toggle" aria-expanded="true"
+                  title="Collapse the controls">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 10.6 8 5.4l5.2 5.2"/></svg>
+            <span class="sr">Collapse the controls</span>
+          </button>
+          <div class="hud-controls" id="hud-controls">
           <button type="button" class="hud-btn" id="play-btn" disabled title="Play / pause (space)">
             <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
             <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg>
@@ -87,6 +94,21 @@
             <input type="range" id="volume" min="0" max="1" step="0.01" value="1"
                    disabled aria-label="Volume" title="Volume">
           </span>
+
+          <span class="hud-sep" aria-hidden="true"></span>
+
+          <label class="switch hud-switch" title="Pause playback automatically whenever a note's moment is reached">
+            <input type="checkbox" id="auto-pause">
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+            <span class="switch-label">Pause at notes</span>
+          </label>
+          <label class="hold-control hud-hold" title="How long a drawing stays on screen once playback reaches it">
+            <span class="label">Hold</span>
+            <input type="range" id="hold-range" min="0.01" max="2" step="0.01" value="1" aria-label="Drawing hold time">
+            <span class="hold-value mono" id="hold-value">1.00s</span>
+          </label>
+          <button id="mark-btn" class="primary hud-mark" disabled>Create Note</button>
+          </div>
         </div>
 
         <div class="note-view hidden" id="note-view">
@@ -119,18 +141,6 @@
           <button type="button" id="clip-reset-btn" title="Clear the marks">&#10005;</button>
         </div>
         <span class="grow"></span>
-        <label class="switch" title="Pause playback automatically whenever a note's moment is reached">
-          <input type="checkbox" id="auto-pause">
-          <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
-          <span class="switch-label">Pause at notes</span>
-        </label>
-        <label class="hold-control" title="How long a drawing stays on screen once playback reaches it">
-          <span class="label">Hold</span>
-          <input type="range" id="hold-range" min="0.01" max="2" step="0.01" value="1" aria-label="Drawing hold time">
-          <span class="hold-value mono" id="hold-value">1.00s</span>
-        </label>
-        <button type="button" id="view-summary-btn" disabled>View summary</button>
-        <button id="mark-btn" class="primary" disabled>Mark this moment</button>
       </div>
 
       <div class="draw-toolbar" id="draw-toolbar">
@@ -176,11 +186,10 @@
 
     <aside class="notes-panel">
       <header>
-        <div class="panel-tabs" role="tablist">
-          <button type="button" class="panel-tab selected" data-pane="notes" role="tab" aria-selected="true">
+        <div class="panel-tabs">
+          <span class="panel-tab selected">
             <span id="notes-heading">Notes</span>
-          </button>
-          <button type="button" class="panel-tab" data-pane="summary" role="tab" aria-selected="false">Summary</button>
+          </span>
         </div>
         <span class="grow"></span>
         <button type="button" class="hidden" id="share-clip-btn" title="Save this clip as a file you can send to someone">Share clip</button>
@@ -194,17 +203,6 @@
         <button type="button" class="link-btn hidden" id="trash-btn"></button>
       </div>
 
-      <div class="pane hidden" id="pane-summary">
-        <section class="summary-section">
-          <h3>Notes</h3>
-          <div class="summary-notes" id="summary-notes"></div>
-        </section>
-        <section class="summary-section summary-input">
-          <h3>Summary</h3>
-          <textarea id="summary-text" placeholder="Your thoughts on this match — patterns, what worked, what to fix…"></textarea>
-          <div class="summary-status" id="summary-status"></div>
-        </section>
-      </div>
     </aside>
   </div>
 </div>
@@ -399,15 +397,17 @@
         name and size, so it does not matter where the file sits on disk.</p>
 
       <h3>Marking a moment</h3>
-      <p>Pause where you want, click <strong>Mark this moment</strong>, draw on the frame
+      <p>Pause where you want, click <strong>Create Note</strong>, draw on the frame
         with the pen, arrow or box, type a note if you want one, and save. The drawing is
         pinned to that timestamp.</p>
 
       <h3>While you watch</h3>
-      <p>Each drawing reappears as playback reaches its moment and clears again shortly
-        after. The <strong>Hold</strong> slider under the video sets how long, from a flash
-        to two seconds. The note's text shows across the bottom of the picture; the chevron
-        collapses it, and reaching the next note opens it again.</p>
+      <p>The playback controls float over the video and fade out of the way when the cursor
+        sits still or leaves them; move the mouse, or click the chevron on top of the
+        controls, to bring them back. Each drawing reappears as playback reaches its moment
+        and clears again shortly after. The <strong>Hold</strong> slider sets how long, from a
+        flash to two seconds. The note's text shows across the bottom of the picture; its own
+        chevron collapses it, and reaching the next note opens it again.</p>
       <p><strong>Pause at notes</strong> stops playback on every marked moment, which is the
         quickest way to walk through a match you have already been through once.</p>
 
