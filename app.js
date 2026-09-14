@@ -1112,6 +1112,17 @@
         collapsed[n.path] = !collapsed[n.path];
         renderSessionTree();
       });
+      head.addEventListener('contextmenu', function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        var items = [{ label: n.isVaultRoot ? 'New folder' : 'New subfolder',
+                        action: function(){ newSubfolder(n); } }];
+        if (!n.isVaultRoot){
+          items.push({ label: 'Rename', action: function(){ renameFolder(n); } });
+          if (countIn(n) === 0) items.push({ label: 'Delete', action: function(){ removeFolder(n); } });
+        }
+        openCtxMenu(e.clientX, e.clientY, items);
+      });
       dropInto(head, n);
       host.appendChild(head);
       if (!open) return;
@@ -1277,6 +1288,23 @@
     Promise.resolve(DESKTOP.folderRemove(n.vaultId, n.folder)).then(function(ok){
       if (!ok){ setNotice('That folder still has sessions in it.'); return; }
       loadFolders().then(renderSessionTree);
+    });
+  }
+
+  /* right-click's "New subfolder" - and, on a vault's own row, "New folder", since
+     n.folder is '' there and this produces exactly a new top-level one */
+  function newSubfolder(n){
+    if (!DESKTOP.folderCreate) return;
+    askText({
+      title: n.isVaultRoot ? 'New folder' : 'New subfolder',
+      label: 'Folder name',
+      hint: 'Use / to nest.',
+      value: n.folder ? n.folder + '/' : '',
+      suggestions: foldersFor(n.vaultId)
+    }).then(function(r){
+      if (!r) return;
+      return Promise.resolve(DESKTOP.folderCreate(n.vaultId, r.text))
+        .then(loadFolders).then(renderSessionTree);
     });
   }
 
@@ -2069,6 +2097,42 @@
     el.addEventListener('keydown', function(e){
       if (e.key === 'Escape'){ e.stopPropagation(); close(); }
     });
+  }
+
+  /* ---------- a small right-click menu, built fresh each time ---------- */
+  var ctxMenuEl = null;
+  function closeCtxMenu(){
+    if (ctxMenuEl){ ctxMenuEl.remove(); ctxMenuEl = null; }
+    document.removeEventListener('mousedown', ctxMenuOutside, true);
+    document.removeEventListener('keydown', ctxMenuEscape, true);
+  }
+  function ctxMenuOutside(e){ if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeCtxMenu(); }
+  function ctxMenuEscape(e){ if (e.key === 'Escape') closeCtxMenu(); }
+  /* items: [{ label, action }, ...] */
+  function openCtxMenu(x, y, items){
+    closeCtxMenu();
+    var el = document.createElement('div');
+    el.className = 'context-menu';
+    items.forEach(function(it){
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'context-menu-item';
+      row.textContent = it.label;
+      row.addEventListener('click', function(){ closeCtxMenu(); it.action(); });
+      el.appendChild(row);
+    });
+    document.body.appendChild(el);
+
+    var vw = window.innerWidth, vh = window.innerHeight, r = el.getBoundingClientRect();
+    el.style.left = Math.min(x, vw - r.width - 4) + 'px';
+    el.style.top = Math.min(y, vh - r.height - 4) + 'px';
+
+    ctxMenuEl = el;
+    /* deferred, so the mousedown that opened it doesn't immediately close it */
+    setTimeout(function(){
+      document.addEventListener('mousedown', ctxMenuOutside, true);
+      document.addEventListener('keydown', ctxMenuEscape, true);
+    }, 0);
   }
 
   /* ---------- asking for a line of text ---------- */

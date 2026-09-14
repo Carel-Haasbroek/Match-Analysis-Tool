@@ -285,6 +285,14 @@ input[type=file]{ display:none; }
 .tree-act:hover{ color:var(--accent); background:transparent; box-shadow:none; }
 .tree-folder.vault-root{ color:var(--accent); }
 
+/* right-click's small menu, positioned wherever the click landed */
+.context-menu{ position:fixed; z-index:60; background:var(--panel); border:1px solid var(--border);
+  border-radius:6px; box-shadow:0 0 0 1px rgba(255,77,157,.18), 0 12px 40px rgba(0,0,0,.6);
+  padding:4px; display:flex; flex-direction:column; min-width:160px; }
+.context-menu-item{ background:transparent; border:none; text-align:left; padding:7px 10px;
+  border-radius:4px; font-size:.84rem; color:var(--text); }
+.context-menu-item:hover{ background:var(--panel-2); color:var(--accent); box-shadow:none; }
+
 /* dragging a session into a folder */
 .recent-row.dragging{ opacity:.45; }
 .tree-folder.drop-into, .recent-row.drop-into{ background:var(--accent-dim);
