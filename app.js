@@ -1525,6 +1525,11 @@
     if (e.key === 'n' || e.key === 'N') playToNextNote();
     if (e.key === 'm' || e.key === 'M') muteBtn.click();
     if (e.key === 'r' || e.key === 'R') rotateBtn.click();
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && drawing){
+      e.preventDefault();
+      shapes.pop();
+      redraw();
+    }
   });
 
   /* ---------- draw mode ---------- */
