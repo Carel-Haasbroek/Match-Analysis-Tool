@@ -23,6 +23,11 @@ const ADOPT = path.join(SANDBOX, 'Handed over');
 fs.mkdirSync(DRIVE, { recursive: true });
 fs.mkdirSync(ADOPT, { recursive: true });
 
+/* a real 1-byte file, so "At home" resolves through DESKTOP.statVideo() when clicked
+   rather than falling through to a native file picker that nothing can answer here */
+const HOME_VIDEO = path.join(SANDBOX, 'home.mp4');
+fs.writeFileSync(HOME_VIDEO, 'x');
+
 /* a folder that already looks like a vault, written the way FolderStore writes one */
 fs.mkdirSync(path.join(ADOPT, 'Inherited session', 'drawings'), { recursive: true });
 fs.writeFileSync(path.join(ADOPT, 'library.json'), JSON.stringify([
@@ -101,6 +106,7 @@ app.whenReady().then(() => {
       await run(win, `(async function(){
         await window.storage.set('vnotes:index', JSON.stringify([
           { key: 'vnotes:home.mp4_1', kind: 'file', label: 'home.mp4',
+            filePath: ${JSON.stringify(HOME_VIDEO)}, fileSize: 1,
             customName: 'At home', noteCount: 1, lastOpened: Date.now() }
         ]));
         await window.storage.set('vnotes:home.mp4_1', JSON.stringify(
@@ -182,6 +188,45 @@ app.whenReady().then(() => {
             both.mine.length === 1 && both.mine[0].text === 'my own note' &&
             both.theirs.length === 1 && both.theirs[0].text === 'the squad copy',
             JSON.stringify(both));
+
+      /* ---------- 3b. reopening a session keys into ITS vault, not whichever one
+         happens to be default - the one path the checks above never drove, since
+         they read/write storage directly rather than clicking a row like a user
+         would. The squad vault is default right now (set above); "At home" lives
+         in the other one, so opening it from the list is exactly the bug's shape. */
+      await run(win, `(async function(){
+        var v = await window.storage.get('vnotes:home.mp4_1');
+        var notes = JSON.parse(v.value);
+        notes[0].comments = [
+          { id: 'c0', author: 'Joe', text: 'my own note', at: Date.now() - 1000 },
+          { id: 'c1', author: 'Squad Joe', text: 'agreed, watch the base', at: Date.now() }
+        ];
+        await window.storage.set('vnotes:home.mp4_1', JSON.stringify(notes));
+      })()`);
+      await wait(500);
+      await run(win, `location.reload()`);
+      await wait(2500);
+
+      const reopened = await run(win, `(async function(){
+        var rows = [].slice.call(document.querySelectorAll('#recent-list .recent-row, #sessions-tree .recent-row'));
+        var row = rows.filter(function(r){ return /At home/.test(r.textContent); })[0];
+        if (!row) return { found: false };
+        row.click();
+        await new Promise(function(r){ setTimeout(r, 1500); });
+        return {
+          found: true,
+          notice: document.getElementById('status').textContent,
+          heading: document.getElementById('notes-heading').textContent,
+          listText: document.getElementById('notes-list').textContent
+        };
+      })()`);
+      check('reopening a non-default-vault session from the list shows its note, not an empty one',
+            reopened.found && /Notes \(1\)/.test(reopened.heading) &&
+            reopened.listText.indexOf('my own note') >= 0, JSON.stringify(reopened));
+      check('its comment is there too', reopened.listText.indexOf('agreed, watch the base') >= 0,
+            reopened.listText);
+      check('and reopening it does not claim it is a different file',
+            !/different file/i.test(reopened.notice), reopened.notice);
 
       /* ---------- 4. adopting a folder that already holds notes ---------- */
       const adopted = await addVault(win, ADOPT);
