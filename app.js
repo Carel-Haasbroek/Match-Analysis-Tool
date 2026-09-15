@@ -3599,6 +3599,7 @@
   if (DESKTOP.version){
     DESKTOP.version().then(function(v){
       if (v) $('app-version').textContent = 'v' + v;
+      if (v && DESKTOP.checkUpdate) checkForUpdate(v);
     });
   }
 
@@ -3619,6 +3620,35 @@
       }
     });
   }
+
+  /* ---------- checking for a newer release ---------- */
+  /* Plain x.y.z, so no need for a semver library - just compare component by component. */
+  function isNewerVersion(a, b){
+    var pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+    for (var i = 0; i < Math.max(pa.length, pb.length); i++){
+      var x = pa[i] || 0, y = pb[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+  function checkForUpdate(current){
+    DESKTOP.checkUpdate().then(function(info){
+      if (!info || !info.latest || !isNewerVersion(info.latest, current)) return;
+      $('update-modal-body').textContent =
+        'v' + info.latest + ' is out — you’re on v' + current + '.';
+      $('update-modal').dataset.url = info.url;
+      $('update-modal').classList.add('open');
+    });
+  }
+  $('update-later').addEventListener('click', function(){
+    $('update-modal').classList.remove('open');
+  });
+  $('update-download').addEventListener('click', function(){
+    var url = $('update-modal').dataset.url;
+    if (url && DESKTOP.openExternal) DESKTOP.openExternal(url);
+    $('update-modal').classList.remove('open');
+  });
+  wireModal($('update-modal'), function(){ $('update-modal').classList.remove('open'); });
 
   renderThemes();
   showStart();   /* home and the player are exclusive views; start on home */
