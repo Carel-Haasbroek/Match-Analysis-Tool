@@ -11,7 +11,7 @@
  *     paths.json                  key -> folder: a cache, rebuilt by scanning
  *     library.<author>.json       the session index, one per coach
  *     Competition 2026/           a group folder, mirroring the app's folders
- *       Jack_1/
+ *       Joe_1/
  *         notes.joe-7f3a.json     only this coach's app ever writes this file
  *         notes.joe-2b91.json     another coach's, sitting alongside
  *         deleted.joe-7f3a.json   note ids this coach removed

@@ -1,7 +1,7 @@
 'use strict';
 /*
- * The cleaned-up home page, the sessions tree and the one-modal session creation,
- * driven in the real window.
+ * Home - the tree and the recent list together, no modal in front of either - and
+ * the one-modal session creation, driven in the real window.
  *
  *   npx electron electron/hometest.js
  *
@@ -27,9 +27,9 @@ const run = (win, code) => win.webContents.executeJavaScript(code);
 
 /* ten sessions, three of them nested, so the tree has a shape to draw */
 const LIB = [
-  { key: 'vnotes:a.mp4_1', kind: 'file', label: 'a.mp4', customName: 'Jack round 1',
+  { key: 'vnotes:a.mp4_1', kind: 'file', label: 'a.mp4', customName: 'Joe round 1',
     folder: 'Competition 2026', noteCount: 3 },
-  { key: 'vnotes:b.mp4_2', kind: 'file', label: 'b.mp4', customName: 'Jack round 2',
+  { key: 'vnotes:b.mp4_2', kind: 'file', label: 'b.mp4', customName: 'Joe round 2',
     folder: 'Competition 2026/Nationals', noteCount: 5 },
   { key: 'vnotes:c.mp4_3', kind: 'file', label: 'c.mp4', customName: 'Linc semi',
     folder: 'Competition 2026/Nationals', noteCount: 2 },
@@ -70,46 +70,46 @@ app.whenReady().then(() => {
       await run(win, `location.reload()`);
       await wait(2500);
 
-      /* ---------- 1. the home page is recent sessions and nothing else ---------- */
+      /* ---------- 1. home is the tree and the recent list together ---------- */
       const home = await run(win, `({
         newBtn: !!document.getElementById('new-session-btn'),
-        gone: ['load-btn','top-url-form','url-input','empty-load-btn','segment-btn']
+        gone: ['load-btn','top-url-form','url-input','empty-load-btn','segment-btn',
+               'sessions-btn','see-all-btn','sessions-modal','sessions-close']
                 .filter(function(id){ return !!document.getElementById(id); }),
         rows: document.querySelectorAll('#recent-list .recent-row').length,
         controlsOnRows: document.querySelectorAll('#recent-list .recent-folder, ' +
                         '#recent-list .recent-edit, #recent-list .recent-forget').length,
-        seeAll: document.getElementById('see-all-btn').textContent,
+        treeRows: document.querySelectorAll('#sessions-tree .recent-row').length,
         version: document.getElementById('app-version').textContent
       })`);
       check('the home page offers one way to start a session', home.newBtn, JSON.stringify(home));
-      check('the duplicated ways in are gone', home.gone.length === 0, JSON.stringify(home.gone));
-      check('it lists only the recent few, not all 11', home.rows === 8, String(home.rows));
-      check('home rows carry no management controls', home.controlsOnRows === 0,
+      check('the old modal and its buttons are gone, not just hidden',
+            home.gone.length === 0, JSON.stringify(home.gone));
+      check('recent lists only the recent few, not all 11', home.rows === 8, String(home.rows));
+      check('recent rows carry no management controls', home.controlsOnRows === 0,
             String(home.controlsOnRows));
-      check('there is a way through to the rest', /All 11 sessions/.test(home.seeAll), home.seeAll);
+      check('every session is already in the tree alongside it', home.treeRows === 11,
+            String(home.treeRows));
       check('the version shows bottom-right and matches package.json',
             home.version === 'v' + PKG_VERSION, home.version + ' vs v' + PKG_VERSION);
 
-      /* the top bar keeps navigation, and the player controls moved down */
+      /* the top bar keeps navigation; the player controls live over the video instead */
       const bars = await run(win, `({
         topbar: [].slice.call(document.querySelectorAll('.topbar button'))
                   .map(function(b){ return b.id; }).filter(Boolean),
-        controls: [].slice.call(document.querySelectorAll('.controls-bar button, .controls-bar input'))
-                    .map(function(b){ return b.id; }).filter(Boolean)
+        hud: [].slice.call(document.querySelectorAll('#hud-controls input, #hud-controls button'))
+               .map(function(b){ return b.id; }).filter(Boolean)
       })`);
-      check('the top bar is navigation only',
-            bars.topbar.indexOf('sessions-btn') >= 0 && bars.topbar.indexOf('settings-btn') >= 0 &&
-            bars.topbar.indexOf('recent-btn') >= 0 && bars.topbar.indexOf('load-btn') < 0,
+      check('the top bar is navigation plus the match summary, nothing that starts playback',
+            bars.topbar.indexOf('settings-btn') >= 0 && bars.topbar.indexOf('recent-btn') >= 0 &&
+            bars.topbar.indexOf('view-summary-btn') >= 0 && bars.topbar.indexOf('load-btn') < 0 &&
+            bars.topbar.indexOf('sessions-btn') < 0,
             JSON.stringify(bars.topbar));
-      check('pause-at-notes and view-summary moved to the controls bar',
-            bars.controls.indexOf('auto-pause') >= 0 && bars.controls.indexOf('view-summary-btn') >= 0,
-            JSON.stringify(bars.controls));
+      check('pause-at-notes lives in the player controls now',
+            bars.hud.indexOf('auto-pause') >= 0, JSON.stringify(bars.hud));
 
-      /* ---------- 2. the sessions tree ---------- */
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(500);
+      /* ---------- 2. the sessions tree, always on screen, no modal to open ---------- */
       const tree = await run(win, `({
-        open: document.getElementById('sessions-modal').classList.contains('open'),
         folders: [].slice.call(document.querySelectorAll('#sessions-tree .tree-folder .tree-name'))
                    .map(function(e){ return e.textContent; }),
         counts: [].slice.call(document.querySelectorAll('#sessions-tree .tree-folder .recent-group-count'))
@@ -118,7 +118,6 @@ app.whenReady().then(() => {
         indents: [].slice.call(document.querySelectorAll('#sessions-tree .tree-folder'))
                    .map(function(e){ return e.style.paddingLeft; })
       })`);
-      check('All sessions opens a tree', tree.open, JSON.stringify(tree.open));
       check('folders are drawn by name, nested ones included',
             tree.folders.indexOf('Competition 2026') >= 0 &&
             tree.folders.indexOf('Nationals') >= 0 &&
@@ -198,11 +197,6 @@ app.whenReady().then(() => {
         return lib.filter(function(e){ return e.key.split('|').pop() === 'vnotes:e.mp4_5'; })[0].customName;
       })()`);
       check('a session can be renamed from the tree', renamed === 'Renamed in the tree', renamed);
-
-      await run(win, `document.getElementById('sessions-close').click()`);
-      await wait(300);
-      check('the tree closes',
-            !(await run(win, `document.getElementById('sessions-modal').classList.contains('open')`)));
 
       /* ---------- 3. one modal for starting a session ---------- */
       await run(win, `document.getElementById('new-session-btn').click()`);

@@ -23,13 +23,13 @@ function ok(name, cond, detail){
 }
 function eq(name, a, b){ ok(name, a === b, JSON.stringify(a) + ' != ' + JSON.stringify(b)); }
 
-const KEY = 'vnotes:jack.mp4_100';
+const KEY = 'vnotes:joe.mp4_100';
 const notesOf = (store) => JSON.parse(store.get(KEY) || '[]');
 const byId = (list, id) => list.filter((n) => n.id === id)[0];
 
 /* whichever files exist in the one session folder */
 function sessionFiles(root){
-  const dir = path.join(root, 'Jack round 1');
+  const dir = path.join(root, 'Joe round 1');
   try { return fs.readdirSync(dir).sort(); } catch (e) { return []; }
 }
 
@@ -39,7 +39,7 @@ function main(){
   /* both coaches point at the same folder, as they would through Drive */
   const joe = new FolderStore(root, 'joe-7f3a');
   joe.set('vnotes:index', JSON.stringify([
-    { key: KEY, kind: 'file', label: 'jack.mp4', customName: 'Jack round 1' }
+    { key: KEY, kind: 'file', label: 'joe.mp4', customName: 'Joe round 1' }
   ]));
 
   console.log('\ntwo coaches, one vault');
@@ -56,8 +56,8 @@ function main(){
      files.indexOf('notes.joe-7f3a.json') >= 0 && files.indexOf('session.json') < 0,
      files.join(', '));
   ok('the drawing is named for its note, not its position',
-     fs.existsSync(path.join(root, 'Jack round 1', 'drawings', 'n1.png')),
-     fs.readdirSync(path.join(root, 'Jack round 1', 'drawings')).join(', '));
+     fs.existsSync(path.join(root, 'Joe round 1', 'drawings', 'n1.png')),
+     fs.readdirSync(path.join(root, 'Joe round 1', 'drawings')).join(', '));
 
   /* ---------- Joe opens the same folder ---------- */
   const joe2 = new FolderStore(root, 'joe-2b91');
@@ -76,8 +76,8 @@ function main(){
      files.indexOf('notes.joe-2b91.json') >= 0, files.join(', '));
 
   /* the crux: neither file contains the other's work */
-  const joeFile = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-7f3a.json'), 'utf8'));
-  const joe2File = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-2b91.json'), 'utf8'));
+  const joeFile = JSON.parse(fs.readFileSync(path.join(root, 'Joe round 1', 'notes.joe-7f3a.json'), 'utf8'));
+  const joe2File = JSON.parse(fs.readFileSync(path.join(root, 'Joe round 1', 'notes.joe-2b91.json'), 'utf8'));
 
   eq('the first coach\'s file still holds only their note', joeFile.notes.length, 1);
   eq('and only their comment on it', joeFile.notes[0].comments.length, 1);
@@ -103,7 +103,7 @@ function main(){
 
   /* saving again must not duplicate the other coach's comment into my file */
   joe.set(KEY, JSON.stringify(back));
-  const joeAgain = JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-7f3a.json'), 'utf8'));
+  const joeAgain = JSON.parse(fs.readFileSync(path.join(root, 'Joe round 1', 'notes.joe-7f3a.json'), 'utf8'));
   eq('re-saving does not pull the other coach\'s comment into my file',
      joeAgain.notes[0].comments.length, 1);
   eq('and the merged view is still right', notesOf(joe).length, 2);
@@ -114,10 +114,10 @@ function main(){
   const afterDelete = notesOf(joe).filter((n) => n.id !== 'n2');
   joe.set(KEY, JSON.stringify(afterDelete));
   ok('a deletion is recorded as a tombstone',
-     fs.existsSync(path.join(root, 'Jack round 1', 'deleted.joe-7f3a.json')));
+     fs.existsSync(path.join(root, 'Joe round 1', 'deleted.joe-7f3a.json')));
   eq('the other coach\'s note is gone for both of them', notesOf(joe2).length, 1);
   ok('though their own file still has it, so nothing was destroyed',
-     JSON.parse(fs.readFileSync(path.join(root, 'Jack round 1', 'notes.joe-2b91.json'), 'utf8'))
+     JSON.parse(fs.readFileSync(path.join(root, 'Joe round 1', 'notes.joe-2b91.json'), 'utf8'))
        .notes.some((n) => n.id === 'n2'));
 
   /* ---------- a session written before any of this ---------- */
@@ -144,7 +144,7 @@ function main(){
 
   /* a fork the sync tool made because it could not merge */
   fs.writeFileSync(
-    path.join(root, 'Jack round 1', "notes.joe-2b91 (Joe's conflicted copy 2026-09-05).json"),
+    path.join(root, 'Joe round 1', "notes.joe-2b91 (Joe's conflicted copy 2026-09-05).json"),
     JSON.stringify({ key: KEY, notes: [
       { id: 'n9', time: 88, text: 'only in the forked copy', by: 'joe-2b91' }
     ] }));
@@ -155,7 +155,7 @@ function main(){
   /* ---------- the index is per coach as well ---------- */
   console.log('\nthe session index');
   joe2.set('vnotes:index', JSON.stringify([
-    { key: KEY, kind: 'file', customName: 'Jack round 1', lastOpened: 200 },
+    { key: KEY, kind: 'file', customName: 'Joe round 1', lastOpened: 200 },
     { key: 'vnotes:only-his.mp4_7', kind: 'file', customName: 'His own session', lastOpened: 100 }
   ]));
   const rootFiles = fs.readdirSync(root).sort();

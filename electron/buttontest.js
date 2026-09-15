@@ -47,7 +47,6 @@ const LIB = [
 /* Each surface: how to open it, and which buttons live there. */
 const SURFACES = [
   { name: 'home', open: `document.getElementById('recent-btn').click()` },
-  { name: 'All sessions', open: `document.getElementById('sessions-btn').click()` },
   { name: 'Preferences', open: `document.getElementById('settings-btn').click()` },
   { name: 'Help', open: `document.getElementById('settings-btn').click();
                          document.getElementById('help-btn').click()` },
@@ -115,7 +114,7 @@ app.whenReady().then(() => {
             await new Promise(function(r){ setTimeout(r, 260); });
             var fresh = window.__errs.slice(before);
             /* leave nothing open for the next one */
-            ['ask-modal','trash-modal','help-modal','settings-modal','sessions-modal',
+            ['ask-modal','trash-modal','help-modal','settings-modal',
              'new-session-modal','summary-modal','lightbox','name-modal'].forEach(function(m){
               var el2 = document.getElementById(m);
               if (el2) el2.classList.remove('open');
@@ -163,12 +162,12 @@ app.whenReady().then(() => {
                  tabs: document.querySelectorAll('.panel-tab').length,
                  tools: document.querySelectorAll('.tool-btn, .size-btn, .swatch').length };
       })()`);
-      check('the tabs and the drawing toolbar do not throw either',
-            !groups.errs.length && groups.tabs >= 2 && groups.tools >= 10,
+      check('the notes heading and the drawing toolbar do not throw either',
+            !groups.errs.length && groups.tabs >= 1 && groups.tools >= 10,
             JSON.stringify(groups));
 
       /* and the one that started this: a text prompt has to actually appear */
-      await run(win, `document.getElementById('sessions-btn').click()`);
+      await run(win, `document.getElementById('recent-btn').click()`);
       await wait(400);
       await run(win, `document.getElementById('new-folder-btn').click()`);
       await wait(400);

@@ -95,9 +95,6 @@ app.whenReady().then(() => {
       await run(win, `location.reload()`);
       await wait(2800);
 
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(800);
-
       const shape = await run(win, `(function(){
         return {
           vaultRows: document.querySelectorAll('#sessions-tree .tree-folder.vault-root').length,
@@ -118,8 +115,6 @@ app.whenReady().then(() => {
             landed === 'Comp 2026', JSON.stringify(onRow) + ' -> folder ' + JSON.stringify(landed));
 
       /* and the folder's own header still works, which is what used to be the only way */
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(600);
       await run(win, dragCode('Loose one',
         `[].slice.call(document.querySelectorAll('#sessions-tree .tree-folder'))
            .filter(function(f){ return /My notes/.test(f.textContent); })[0]`));

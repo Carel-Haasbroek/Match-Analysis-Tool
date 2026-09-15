@@ -6,8 +6,8 @@
  * now says which vault it belongs to, because two vaults can hold the same video and a
  * flat store cannot tell them apart otherwise:
  *
- *   vault:v2|vnotes:Jack_1.mp4_65939131
- *   vault:v2|vnotes:summary:vnotes:Jack_1.mp4_65939131
+ *   vault:v2|vnotes:Joe_1.mp4_65939131
+ *   vault:v2|vnotes:summary:vnotes:Joe_1.mp4_65939131
  *
  * The vault goes outermost so routing is one split. A key with no prefix belongs to the
  * first vault - every note written before vaults existed keeps working untouched.

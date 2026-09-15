@@ -197,20 +197,9 @@ app.whenReady().then(() => {
             panel.scrolls);
 
       /* ---------- 6b. the other places a note's text is shown ---------- */
-      const elsewhere = await run(win, `(function(){
-        document.querySelector('.panel-tab[data-pane="summary"]').click();
-        var tabLines = [].slice.call(document.querySelectorAll('#summary-notes .summary-line .s div'))
-                          .map(function(e){ return e.textContent; });
-        document.querySelector('.panel-tab[data-pane="notes"]').click();
-        return {
-          tabLines: tabLines,
-          tip: document.querySelector('.mark-strip .mark').title
-        };
-      })()`);
-      check('the summary tab lists every comment with its author',
-            elsewhere.tabLines.length === 3 &&
-            elsewhere.tabLines[0] === 'Joe: back line steps up too early',
-            JSON.stringify(elsewhere.tabLines));
+      const elsewhere = await run(win, `({
+        tip: document.querySelector('.mark-strip .mark').title
+      })`);
       check('the timeline tooltip covers the whole thread',
             elsewhere.tip.indexOf('back line steps up too early') >= 0 &&
             elsewhere.tip.indexOf('agree, but watch the far side') >= 0,
@@ -229,7 +218,7 @@ app.whenReady().then(() => {
       await wait(400);
 
       const lb = await run(win, `(function(){
-        document.querySelector('.note-item .note-thumb').click();
+        document.querySelector('.note-item .note-drawing-btn').click();
         var out = [].slice.call(document.querySelectorAll('#lightbox-text .lb-cmt'))
                     .map(function(e){ return e.textContent; });
         document.getElementById('lightbox-close').click();
