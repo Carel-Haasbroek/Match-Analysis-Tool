@@ -267,6 +267,14 @@ input[type=file]{ display:none; }
 .sessions-head{ display:flex; align-items:center; gap:12px; padding:14px 16px;
   border-bottom:1px solid var(--border); flex-shrink:0; }
 .sessions-head h2{ font-size:1rem; margin:0; }
+.refresh-btn{ width:22px; height:22px; padding:0; flex-shrink:0;
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:6px; border:1px solid var(--border); background:transparent; color:var(--text-dim); }
+.refresh-btn:hover:not(:disabled){ border-color:var(--accent); color:var(--accent); }
+.refresh-btn svg{ width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.6;
+  stroke-linecap:round; stroke-linejoin:round; }
+.refresh-btn.spinning svg{ animation:refresh-spin .7s linear infinite; }
+@keyframes refresh-spin{ to{ transform:rotate(360deg); } }
 .sessions-tree{ flex:1; min-height:0; overflow-y:auto; padding:10px 12px;
   display:flex; flex-direction:column; gap:2px; }
 .sessions-foot{ padding:9px 16px; border-top:1px solid var(--border); flex-shrink:0;
@@ -655,6 +663,7 @@ input[type=file]{ display:none; }
 }
 @media (prefers-reduced-motion:reduce){
   button, .recent-row, .note-item{ transition:none; }
+  .refresh-btn.spinning svg{ animation:none; }
 }
 
 /* utility, last so it wins: every .hidden in this app means "not displayed" */

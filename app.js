@@ -2342,6 +2342,19 @@
     return loadVaults().then(function(){ return loadLibrary(); });
   }
 
+  /* everything the sessions panel shows, re-read from disk: vault availability, the
+     session index, and the folder tree - what the refresh button is for */
+  function refreshSessions(){
+    var btn = $('refresh-sessions-btn');
+    btn.disabled = true;
+    btn.classList.add('spinning');
+    return refreshVaults().then(loadFolders).then(renderSessionTree).then(function(){
+      btn.disabled = false;
+      btn.classList.remove('spinning');
+    });
+  }
+  $('refresh-sessions-btn').addEventListener('click', refreshSessions);
+
   /* This footer used to name the one folder notes were in. With several vaults
      a single path is a half-truth, so it points at the list instead. */
   function showVaultFooter(){
