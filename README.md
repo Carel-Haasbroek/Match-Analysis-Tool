@@ -64,7 +64,7 @@ Notes/
   library.json                  the sessions you have opened
   prefs.json                    your name, theme, hold time, volume
   Competition 2026/             a folder you made on the home screen
-    Jack round 1/               one session
+    Joe round 1/               one session
       session.json              the moments and their comment threads
       summary.md                your written summary, as plain markdown
       drawings/                 one PNG per drawing, named for its timestamp
@@ -99,7 +99,7 @@ wherever you like and still be looking at the same session.
 `notes.<name>.json` per person, and the app unions them on read:
 
 ```
-Jack round 1/
+Joe round 1/
   notes.joe-7f3a.json     only this coach's app writes this
   notes.joe-2b91.json     another coach's, sitting alongside
   drawings/

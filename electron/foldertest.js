@@ -70,8 +70,8 @@ app.whenReady().then(() => {
       /* seed three sessions straight through the storage bridge */
       await run(win, `(async function(){
         var lib = [
-          { key:'vnotes:a.mp4_1', kind:'file', label:'a.mp4', customName:'Jack round 1', noteCount:1, lastOpened:Date.now() },
-          { key:'vnotes:b.mp4_2', kind:'file', label:'b.mp4', customName:'Jack round 2', noteCount:1, lastOpened:Date.now()-1000 },
+          { key:'vnotes:a.mp4_1', kind:'file', label:'a.mp4', customName:'Joe round 1', noteCount:1, lastOpened:Date.now() },
+          { key:'vnotes:b.mp4_2', kind:'file', label:'b.mp4', customName:'Joe round 2', noteCount:1, lastOpened:Date.now()-1000 },
           { key:'vnotes:c.mp4_3', kind:'file', label:'c.mp4', customName:'Training drill', noteCount:1, lastOpened:Date.now()-2000 }
         ];
         await window.storage.set('vnotes:index', JSON.stringify(lib));
@@ -84,10 +84,7 @@ app.whenReady().then(() => {
       await run(win, `location.reload()`);
       await wait(2500);
 
-      /* folders, searching and moving all live behind All sessions now */
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(600);
-
+      /* folders, searching and moving all live in the tree on Home */
       const listed = await run(win, `({
         rows: document.querySelectorAll('#sessions-tree .recent-row').length,
         selects: document.querySelectorAll('#sessions-tree .recent-folder').length,
@@ -104,7 +101,7 @@ app.whenReady().then(() => {
         var rows = [].slice.call(document.querySelectorAll('#sessions-tree .recent-row'));
         function byName(n){ return rows.filter(function(r){
           return r.querySelector('.recent-label').textContent === n; })[0]; }
-        var r1 = byName('Jack round 1');
+        var r1 = byName('Joe round 1');
         var s1 = r1.querySelector('.recent-folder');
         var o = document.createElement('option'); o.value='Competition 2026'; s1.appendChild(o);
         s1.value = 'Competition 2026';
@@ -115,7 +112,7 @@ app.whenReady().then(() => {
         var rows = [].slice.call(document.querySelectorAll('#sessions-tree .recent-row'));
         function byName(n){ return rows.filter(function(r){
           return r.querySelector('.recent-label').textContent === n; })[0]; }
-        var s2 = byName('Jack round 2').querySelector('.recent-folder');
+        var s2 = byName('Joe round 2').querySelector('.recent-folder');
         var o = document.createElement('option'); o.value='Competition 2026/Nationals'; s2.appendChild(o);
         s2.value = 'Competition 2026/Nationals';
         s2.dispatchEvent(new Event('change', { bubbles: true }));
@@ -139,21 +136,19 @@ app.whenReady().then(() => {
       check('the group exists as a real directory',
             dirs.indexOf('Competition 2026') >= 0, dirs.join(' | '));
       check('the session moved inside it',
-            dirs.indexOf('Competition 2026/Jack round 1') >= 0, dirs.join(' | '));
+            dirs.indexOf('Competition 2026/Joe round 1') >= 0, dirs.join(' | '));
       check('nesting works on disk',
-            dirs.indexOf('Competition 2026/Nationals/Jack round 2') >= 0, dirs.join(' | '));
+            dirs.indexOf('Competition 2026/Nationals/Joe round 2') >= 0, dirs.join(' | '));
       check('the ungrouped session stayed at the top level',
             dirs.indexOf('Training drill') >= 0, dirs.join(' | '));
       check('its notes moved with it',
-            fs.readdirSync(path.join(NOTES, 'Competition 2026', 'Jack round 1'))
+            fs.readdirSync(path.join(NOTES, 'Competition 2026', 'Joe round 1'))
               .some(function(n){ return /^notes\..+\.json$/.test(n); }),
-            fs.readdirSync(path.join(NOTES, 'Competition 2026', 'Jack round 1')).join(', '));
+            fs.readdirSync(path.join(NOTES, 'Competition 2026', 'Joe round 1')).join(', '));
 
       /* and it all survives a restart */
       await run(win, `location.reload()`);
       await wait(2500);
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(600);
       const after = await run(win, `({
         headers: [].slice.call(document.querySelectorAll('#sessions-tree .tree-name'))
                    .map(function(h){ return h.textContent; }),
@@ -168,14 +163,14 @@ app.whenReady().then(() => {
         var rows = [].slice.call(document.querySelectorAll('#sessions-tree .recent-row'));
         function byName(n){ return rows.filter(function(r){
           return r.querySelector('.recent-label').textContent === n; })[0]; }
-        var s = byName('Jack round 1').querySelector('.recent-folder');
+        var s = byName('Joe round 1').querySelector('.recent-folder');
         s.value = '';
         s.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       await wait(1500);
       const out = dirsUnder(NOTES);
       check('a session can be moved back out of a folder',
-            out.indexOf('Jack round 1') >= 0, out.join(' | '));
+            out.indexOf('Joe round 1') >= 0, out.join(' | '));
       const stillReadable = await run(win, `(async function(){
         var v = await window.storage.get('vnotes:a.mp4_1');
         return v ? JSON.parse(v.value).length : 0;
@@ -186,9 +181,6 @@ app.whenReady().then(() => {
       /* ---------- folders that exist on their own ---------- */
       /* A folder used to be a property on a library entry, so an empty one had nowhere
          to live and disappeared on the next read. These are real directories now. */
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(600);
-
       await run(win, `document.getElementById('new-folder-btn').click()`);
       await wait(500);
       check('New folder asks for a name', await answerAsk(win, 'Drills/Guard'));
@@ -203,8 +195,6 @@ app.whenReady().then(() => {
 
       await run(win, `location.reload()`);
       await wait(2500);
-      await run(win, `document.getElementById('sessions-btn').click()`);
-      await wait(800);
       const survived = await run(win, `[].slice.call(
         document.querySelectorAll('#sessions-tree .tree-name')).map(function(e){
           return e.textContent; })`);

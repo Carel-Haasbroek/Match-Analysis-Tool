@@ -61,7 +61,7 @@ function main(){
   const fsx = new FolderStore(root);
 
   fsx.set('vnotes:index', JSON.stringify([
-    { key: 'vnotes:Jack_1.mp4_65939131', kind: 'file', label: 'Jack_1.mp4', customName: 'Jack round 1' },
+    { key: 'vnotes:Joe_1.mp4_65939131', kind: 'file', label: 'Joe_1.mp4', customName: 'Joe round 1' },
     { key: 'vnotes:yt:abcdefghijk', kind: 'youtube', label: 'A YouTube match' }
   ]));
 
@@ -69,11 +69,11 @@ function main(){
     { id: 'a', time: 12.4, text: 'guard pass', image: pngDataUrl(1), shapes: [{ tool: 'rect' }] },
     { id: 'b', time: 65.9, text: '', image: pngDataUrl(2), overlayImage: pngDataUrl(3) }
   ];
-  fsx.set('vnotes:Jack_1.mp4_65939131', JSON.stringify(notes));
-  fsx.set('vnotes:summary:vnotes:Jack_1.mp4_65939131',
+  fsx.set('vnotes:Joe_1.mp4_65939131', JSON.stringify(notes));
+  fsx.set('vnotes:summary:vnotes:Joe_1.mp4_65939131',
     JSON.stringify({ text: 'Solid round.', updated: 1756900000000 }));
 
-  const back = JSON.parse(fsx.get('vnotes:Jack_1.mp4_65939131'));
+  const back = JSON.parse(fsx.get('vnotes:Joe_1.mp4_65939131'));
   eq('notes round-trip: count', back.length, 2);
   eq('note text survives', back[0].text, 'guard pass');
   eq('drawing comes back as a data url', back[0].image, notes[0].image);
@@ -81,7 +81,7 @@ function main(){
   ok('shapes survive', JSON.stringify(back[0].shapes) === JSON.stringify(notes[0].shapes));
 
   /* the point of the exercise: is it actually browsable */
-  const dir = path.join(root, 'Jack round 1');
+  const dir = path.join(root, 'Joe round 1');
   ok('session folder is named for the session', fs.existsSync(dir), dir);
   /* one file per coach now; with no name set yet the store writes as "me" */
   ok('the notes file is small and readable',
@@ -99,25 +99,25 @@ function main(){
   eq('summary is markdown on disk',
      fs.readFileSync(path.join(dir, 'summary.me.md'), 'utf8'), 'Solid round.');
   eq('summary round-trips with its timestamp',
-     JSON.parse(fsx.get('vnotes:summary:vnotes:Jack_1.mp4_65939131')).updated, 1756900000000);
+     JSON.parse(fsx.get('vnotes:summary:vnotes:Joe_1.mp4_65939131')).updated, 1756900000000);
 
   /* deleting a note should reclaim its drawing */
-  fsx.set('vnotes:Jack_1.mp4_65939131', JSON.stringify([notes[0]]));
+  fsx.set('vnotes:Joe_1.mp4_65939131', JSON.stringify([notes[0]]));
   eq('removing a note drops its drawing file',
      fs.readdirSync(path.join(dir, 'drawings')).length, 1);
 
   /* grouping = moving the folder */
-  ok('a session can be moved into a group', fsx.moveSession('vnotes:Jack_1.mp4_65939131', 'Competition 2026'));
+  ok('a session can be moved into a group', fsx.moveSession('vnotes:Joe_1.mp4_65939131', 'Competition 2026'));
   ok('it lives in the group folder now',
-     fs.existsSync(path.join(root, 'Competition 2026', 'Jack round 1', 'notes.me.json')));
+     fs.existsSync(path.join(root, 'Competition 2026', 'Joe round 1', 'notes.me.json')));
   eq('and still reads back after the move',
-     JSON.parse(fsx.get('vnotes:Jack_1.mp4_65939131')).length, 1);
-  ok('nested groups work', fsx.moveSession('vnotes:Jack_1.mp4_65939131', 'Competition 2026/Nationals'));
+     JSON.parse(fsx.get('vnotes:Joe_1.mp4_65939131')).length, 1);
+  ok('nested groups work', fsx.moveSession('vnotes:Joe_1.mp4_65939131', 'Competition 2026/Nationals'));
   eq('still readable when nested',
-     JSON.parse(fsx.get('vnotes:Jack_1.mp4_65939131')).length, 1);
+     JSON.parse(fsx.get('vnotes:Joe_1.mp4_65939131')).length, 1);
 
   eq('keys() lists what is there', fsx.keys().sort().join(','),
-     ['vnotes:index', 'vnotes:Jack_1.mp4_65939131', 'vnotes:summary:vnotes:Jack_1.mp4_65939131'].sort().join(','));
+     ['vnotes:index', 'vnotes:Joe_1.mp4_65939131', 'vnotes:summary:vnotes:Joe_1.mp4_65939131'].sort().join(','));
 
   /* a name that would be illegal as a folder */
   fsx.set('vnotes:index', JSON.stringify([
@@ -131,13 +131,13 @@ function main(){
      JSON.stringify(fsx.paths));
 
   /* moving back out must not invent a folder from the empty path */
-  ok('a session can be moved back to the top level', fsx.moveSession('vnotes:Jack_1.mp4_65939131', ''));
+  ok('a session can be moved back to the top level', fsx.moveSession('vnotes:Joe_1.mp4_65939131', ''));
   ok('and lands at the top level, not in a folder called session',
-     fs.existsSync(path.join(root, 'Jack round 1', 'notes.me.json')) &&
+     fs.existsSync(path.join(root, 'Joe round 1', 'notes.me.json')) &&
      !fs.existsSync(path.join(root, 'session')),
      JSON.stringify(fsx.paths));
   eq('still readable at the top level',
-     JSON.parse(fsx.get('vnotes:Jack_1.mp4_65939131')).length, 1);
+     JSON.parse(fsx.get('vnotes:Joe_1.mp4_65939131')).length, 1);
 
   /* a key that is not a session must not break the store */
   fsx.set('vn:smoke', JSON.stringify({ hello: 'world' }));
@@ -149,7 +149,7 @@ function main(){
   /* survives a restart */
   const reopened = new FolderStore(root);
   eq('reopening finds the moved session',
-     JSON.parse(reopened.get('vnotes:Jack_1.mp4_65939131')).length, 1);
+     JSON.parse(reopened.get('vnotes:Joe_1.mp4_65939131')).length, 1);
 
   /* ---------------- migration ---------------- */
   console.log('\nmigration from the old store');

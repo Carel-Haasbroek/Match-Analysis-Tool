@@ -130,7 +130,7 @@
   /* Two vaults can hold the same video, so a session key has to say which vault it is
      in. The vault goes outermost, so the store routes on one split:
 
-       vault:v2|vnotes:Jack_1.mp4_65939131
+       vault:v2|vnotes:Joe_1.mp4_65939131
 
      A key with no prefix belongs to the first vault, which is every note written before
      vaults existed. Derived keys - summary, trash - are built by wrapping the *inner*
@@ -3599,5 +3599,8 @@
   showStart();   /* home and the player are exclusive views; start on home */
   renderNotes();
   loadPrefs();
-  loadVaults().then(loadLibrary);
+  /* showStart() already tried loadFolders(), but vaults is still empty at that first
+     call - an empty folder (nothing in `library` to carry it) would never show until
+     something reruns it once vaults is real, so do that here too. */
+  loadVaults().then(loadLibrary).then(loadFolders).then(renderSessionTree);
 })();
