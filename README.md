@@ -236,6 +236,7 @@ letting it happen quietly.
 
 **Marking a moment** — pause where you want, click **Create Note**, draw on the frame
 (pen, arrow or box, twelve colours plus a custom picker), optionally type a note, and save.
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last shape while drawing.
 
 **Playback** — controls float in the bottom-right of the player, and fade out of the way
 once the cursor sits still or leaves them; move the mouse, or click the chevron on top of
