@@ -125,6 +125,21 @@ function writeAtomic(file, data){
   fs.renameSync(tmp, file);
 }
 
+/* A path that exists but cannot be written to - a Drive/Dropbox folder shared as
+   Viewer refuses every write, and only a directory check means anything, since a
+   write is always "new file, then rename" into somewhere that may not exist yet.
+   fs.accessSync(dir, W_OK) is not trustworthy here: on Windows it does not evaluate
+   an NTFS deny-ACE on a directory the way the real write APIs do, so it reports a
+   locked Drive/Dropbox folder as writable. A real probe write is the only check that
+   agrees with what actually happens when this app tries to save. */
+function writableDir(dir){
+  const probe = path.join(dir, '.vn-write-check.' + process.pid + '.tmp');
+  try { fs.writeFileSync(probe, ''); }
+  catch (e) { return false; }
+  try { fs.unlinkSync(probe); } catch (e) {}
+  return true;
+}
+
 function readIfPresent(file){
   try { return fs.readFileSync(file); } catch (e) { return null; }
 }
@@ -224,6 +239,14 @@ class FolderStore {
     return out.sort();
   }
 
+  /* Same folders as folders(), each with whether this coach can write into it right
+     now - a Viewer-only Drive/Dropbox share reads fine but throws on every write. */
+  folderAccess(){
+    const out = {};
+    this.folders().forEach((rel) => { out[rel] = writableDir(this._groupPath(rel)); });
+    return out;
+  }
+
   _groupPath(rel){
     const parts = String(rel || '').split('/')
       .map((x) => x.trim()).filter(Boolean).map(safeSegment);
@@ -274,6 +297,13 @@ class FolderStore {
 
   /* Where a session's folder is, for a copy that has to take every coach's file. */
   sessionPath(key){ return this._existingDir(key); }
+
+  /* A session with no folder yet - brand new, nothing saved - is not "not writable",
+     it just has nowhere on disk to check yet. Falls back to the vault root, which is
+     where its folder would actually be created. */
+  sessionWritable(key){
+    return writableDir(this.sessionPath(key) || this.root);
+  }
 
   /* A free directory for a session arriving from elsewhere, under an optional group. */
   freeSessionPath(name, groupPath){

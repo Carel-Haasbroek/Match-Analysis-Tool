@@ -29,6 +29,21 @@ function writeAtomic(file, data){
   fs.renameSync(tmp, file);
 }
 
+/* A path that exists but cannot be written to - a Drive/Dropbox folder shared as
+   Viewer refuses every write, and only a directory check means anything, since a
+   write is always "new file, then rename" into somewhere that may not exist yet.
+   fs.accessSync(dir, W_OK) is not trustworthy here: on Windows it does not evaluate
+   an NTFS deny-ACE on a directory the way the real write APIs do, so it reports a
+   locked Drive/Dropbox folder as writable. A real probe write is the only check that
+   agrees with what actually happens when this app tries to save. */
+function writableDir(dir){
+  const probe = path.join(dir, '.vn-write-check.' + process.pid + '.tmp');
+  try { fs.writeFileSync(probe, ''); }
+  catch (e) { return false; }
+  try { fs.unlinkSync(probe); } catch (e) {}
+  return true;
+}
+
 class Vaults {
   /*
    * `legacyDir` is where notes lived before vaults existed. On a first run it becomes
@@ -78,14 +93,21 @@ class Vaults {
     try { return fs.statSync(v.path).isDirectory(); } catch (e) { return false; }
   }
 
+  /* Separate from available(): a folder that exists can still refuse every write. */
+  writable(v){ return writableDir(v.path); }
+
   list(){
-    return this.vaults.map((v) => ({
-      id: v.id,
-      name: v.name || path.basename(v.path),
-      path: v.path,
-      available: this.available(v),
-      isDefault: v.id === this.defaultId
-    }));
+    return this.vaults.map((v) => {
+      const ok = this.available(v);
+      return {
+        id: v.id,
+        name: v.name || path.basename(v.path),
+        path: v.path,
+        available: ok,
+        writable: ok && this.writable(v),
+        isDefault: v.id === this.defaultId
+      };
+    });
   }
 
   add(dir, name){
