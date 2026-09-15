@@ -131,9 +131,16 @@ class VaultStore {
   /* ---------- folders ---------- */
   /* Straight through to the vault that owns them; the paths are that vault's own. */
   folders(id){ const s = this.storeFor(id); return s ? s.folders() : []; }
+  folderAccess(id){ const s = this.storeFor(id); return s ? s.folderAccess() : {}; }
   createFolder(id, rel){ const s = this.storeFor(id); return s ? s.createFolder(rel) : false; }
   renameFolder(id, a, b){ const s = this.storeFor(id); return s ? s.renameFolder(a, b) : false; }
   removeFolder(id, rel){ const s = this.storeFor(id); return s ? s.removeFolder(rel) : false; }
+
+  sessionWritable(key){
+    const { id, inner } = this.route(key);
+    const s = this.storeFor(id);
+    return !!s && s.sessionWritable(inner);
+  }
 
   /*
    * Move a session into another vault.

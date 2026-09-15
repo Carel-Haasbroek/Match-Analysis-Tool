@@ -12,6 +12,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { app, BrowserWindow } = require('electron');
 
 const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-vaulttest-'));
@@ -335,6 +336,119 @@ app.whenReady().then(() => {
       })`);
       check('settings lists the vaults with a way to add one',
             ui.rows === 2 && ui.addBtn && ui.defaults === 1, JSON.stringify(ui));
+
+      /* ---------- 8. read/write access ---------- */
+      /*
+       * A coach with Viewer-only access to a shared vault can open it fine - reading
+       * never needed write access - but every save used to fail silently. This proves
+       * the fix through the real UI, the same way 3b proved the vault-routing fix,
+       * rather than through IPC calls that could pass even if the wiring to the
+       * actual buttons were wrong.
+       */
+      const RO_VIDEO = path.join(SANDBOX, 'readonly.mp4');
+      fs.writeFileSync(RO_VIDEO, 'x');
+
+      await run(win, `(async function(){
+        var v = await window.storage.get('vnotes:index');
+        var lib = JSON.parse(v.value);
+        lib.push({ key: 'vault:' + ${JSON.stringify(added.vault.id)} + '|vnotes:readonly.mp4_1',
+                   vault: ${JSON.stringify(added.vault.id)}, kind: 'file', label: 'readonly.mp4',
+                   filePath: ${JSON.stringify(RO_VIDEO)}, fileSize: 1,
+                   customName: 'Read-only test', noteCount: 1, lastOpened: Date.now() });
+        await window.storage.set('vnotes:index', JSON.stringify(lib));
+        await window.storage.set('vault:' + ${JSON.stringify(added.vault.id)} + '|vnotes:readonly.mp4_1',
+          JSON.stringify([{ id: 'ro1', time: 1, text: 'before locking',
+            comments: [{ id: 'roc1', author: 'Joe', text: 'before locking', at: Date.now() }] }]));
+      })()`);
+      await wait(500);
+
+      const roDir = path.join(DRIVE, 'Read-only test');
+      check('the session folder exists before locking', fs.existsSync(roDir), roDir);
+      const filesBefore = fs.readdirSync(roDir).sort();
+
+      /* WD,AD (create files / create subfolders), not the basic W letter - W also
+         blocks listing the directory on Windows, which would make the vault look
+         empty rather than read-only, unlike a real Viewer share where browsing still
+         works and only creating or editing is refused. */
+      execFileSync('icacls', [DRIVE, '/deny', process.env.USERNAME + ':(WD,AD)']);
+      execFileSync('icacls', [roDir, '/deny', process.env.USERNAME + ':(WD,AD)']);
+
+      try {
+        await run(win, `location.reload()`);
+        await wait(2500);
+
+        /* the vault list and the sessions tree both show it locked, before the
+           session is ever opened */
+        await run(win, `document.getElementById('settings-btn').click()`);
+        await wait(600);
+        const vaultBadge = await run(win, `(function(){
+          var rows = [].slice.call(document.querySelectorAll('#vault-list .vault-row'));
+          var row = rows.filter(function(r){
+            return r.querySelector('.vault-name').textContent === 'Squad 2026'; })[0];
+          return { found: !!row, readOnly: !!(row && row.querySelector('.access-badge.read-only')) };
+        })()`);
+        check('the locked vault shows the read-only badge in settings',
+              vaultBadge.found && vaultBadge.readOnly, JSON.stringify(vaultBadge));
+        await run(win, `document.getElementById('settings-close').click()`);
+        await wait(300);
+
+        const treeBadge = await run(win, `(function(){
+          var folders = [].slice.call(document.querySelectorAll('#sessions-tree .tree-folder.vault-root'));
+          var row = folders.filter(function(r){
+            return r.querySelector('.tree-name').textContent === 'Squad 2026'; })[0];
+          return { found: !!row, readOnly: !!(row && row.querySelector('.access-badge.read-only')) };
+        })()`);
+        check('and the sessions tree shows the same vault as read-only',
+              treeBadge.found && treeBadge.readOnly, JSON.stringify(treeBadge));
+
+        /* open the actual session: reading still works, writing is gated */
+        const roOpened = await run(win, `(async function(){
+          var rows = [].slice.call(document.querySelectorAll('#recent-list .recent-row, #sessions-tree .recent-row'));
+          var row = rows.filter(function(r){ return /Read-only test/.test(r.textContent); })[0];
+          if (!row) return { found: false };
+          row.click();
+          await new Promise(function(r){ setTimeout(r, 1800); });
+          var input = document.querySelector('.cmt-input');
+          var post = document.querySelector('.cmt-post');
+          return {
+            found: true,
+            heading: document.getElementById('notes-heading').textContent,
+            listText: document.getElementById('notes-list').textContent,
+            markDisabled: document.getElementById('mark-btn').disabled,
+            cmtInputDisabled: !!(input && input.disabled),
+            cmtPostDisabled: !!(post && post.disabled)
+          };
+        })()`);
+        check('reopening a read-only session still shows its note and comment',
+              roOpened.found && /Notes \(1\)/.test(roOpened.heading) &&
+              roOpened.listText.indexOf('before locking') >= 0, JSON.stringify(roOpened));
+        check('mark-btn is disabled', roOpened.markDisabled, JSON.stringify(roOpened));
+        check('the comment input is disabled', roOpened.cmtInputDisabled, JSON.stringify(roOpened));
+        check('the comment post button is disabled', roOpened.cmtPostDisabled, JSON.stringify(roOpened));
+
+        const summaryCheck = await run(win, `(async function(){
+          document.getElementById('view-summary-btn').click();
+          await new Promise(function(r){ setTimeout(r, 300); });
+          return {
+            open: document.getElementById('summary-modal').classList.contains('open'),
+            textDisabled: document.getElementById('summary-modal-text').disabled
+          };
+        })()`);
+        check('the summary modal still opens for reading',
+              summaryCheck.open, JSON.stringify(summaryCheck));
+        check('but its textarea is disabled', summaryCheck.textDisabled, JSON.stringify(summaryCheck));
+        await run(win, `document.getElementById('summary-modal-close').click()`);
+
+        /* the actual point of the feature: nothing new landed on disk */
+        const filesAfter = fs.readdirSync(roDir).sort();
+        check('no file was written to the locked session folder',
+              filesAfter.join(',') === filesBefore.join(','),
+              filesBefore.join(',') + ' -> ' + filesAfter.join(','));
+
+      } finally {
+        try { execFileSync('icacls', [DRIVE, '/reset']); } catch (e) {}
+        try { execFileSync('icacls', [roDir, '/reset']); } catch (e) {}
+      }
 
     } catch (err) {
       check('test ran without throwing', false, String(err && err.stack || err));

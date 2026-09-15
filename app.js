@@ -153,6 +153,10 @@
     for (var i = 0; i < vaults.length; i++) if (vaults[i].id === id) return vaults[i].name;
     return '';
   }
+  function vaultWritable(id){
+    for (var i = 0; i < vaults.length; i++) if (vaults[i].id === id) return vaults[i].writable !== false;
+    return true;
+  }
 
   /* vaultId is which vault to key into - omit it for a genuinely new session (lands
      wherever new sessions go), pass the entry's own vault when reopening a known one. */
@@ -522,6 +526,40 @@
   /* ---------- opening a source ---------- */
   /* makePlayer is a factory, not an instance: the previous source must be torn
      down before the next one touches the shared <video> / #yt-holder elements. */
+  /* ---------- session-level write access ---------- */
+  /* Optimistic default, corrected once the real answer comes back: the check is a
+     single IPC round trip, essentially always faster than a human can open draw mode,
+     draw a shape and click Save, or type a comment and hit Post - holding every
+     control disabled until it resolves would make them flicker on every session open,
+     to guard against a window nobody can practically act inside. */
+  var sessionWritable = true;
+  var writabilityCheck = Promise.resolve(true);
+  var READONLY_TITLE = 'Read-only — this vault or folder cannot be written to';
+
+  function checkSessionWritable(){
+    var key = videoKey;
+    if (!DESKTOP.sessionWritable) return Promise.resolve(true);
+    return Promise.resolve(DESKTOP.sessionWritable(key)).then(function(w){
+      if (videoKey !== key) return sessionWritable;      /* superseded by a newer open */
+      if (w === false) applySessionReadOnly();
+      return w !== false;
+    }, function(){ return true; });                       /* a failed check must not block writing */
+  }
+
+  function applySessionReadOnly(){
+    sessionWritable = false;
+    markBtn.disabled = true;
+    markBtn.title = READONLY_TITLE;
+    renderNotes();              /* rebuilds comment composers/delete buttons, which read sessionWritable */
+    applySummaryAccess();
+  }
+
+  function applySummaryAccess(){
+    summaryModalText.disabled = !sessionWritable;
+    summaryModalText.title = sessionWritable ? '' : READONLY_TITLE;
+    if (!sessionWritable) setSummaryStatus(READONLY_TITLE);
+  }
+
   function openSource(makePlayer, src){
     if (player){ player.destroy(); player = null; }
     exitDraw();
@@ -534,6 +572,8 @@
     lastSyncTime = 0;
     overlayKey = null;
     hideOverlay();
+    sessionWritable = true;
+    markBtn.title = '';
 
     source = src;
     videoKey = src.key;
@@ -617,6 +657,7 @@
       /* set last: renderNotes() rewrites the status line */
       if (pendingNotice){ setNotice(pendingNotice); pendingNotice = ''; }
     });
+    writabilityCheck = checkSessionWritable();
     loadSummary();
   }
 
@@ -971,13 +1012,18 @@
   /* Folders that hold nothing still exist on disk, so the tree asks the vault for them
      rather than inferring the whole shape from the sessions. */
   var folderIndex = {};
+  var folderAccessIndex = {};
 
   function loadFolders(){
     if (!DESKTOP.folders) return Promise.resolve();
     var live = vaults.filter(function(v){ return v.available; });
     return Promise.all(live.map(function(v){
-      return Promise.resolve(DESKTOP.folders(v.id)).then(function(list){
-        folderIndex[v.id] = Array.isArray(list) ? list : [];
+      return Promise.all([
+        Promise.resolve(DESKTOP.folders(v.id)),
+        Promise.resolve(DESKTOP.folderAccess ? DESKTOP.folderAccess(v.id) : {})
+      ]).then(function(r){
+        folderIndex[v.id] = Array.isArray(r[0]) ? r[0] : [];
+        folderAccessIndex[v.id] = r[1] || {};
       });
     }));
   }
@@ -1090,6 +1136,12 @@
       count.textContent = countIn(n);
 
       head.appendChild(caret); head.appendChild(name); head.appendChild(count);
+
+      var folderWritable = n.isVaultRoot ? vaultWritable(n.vaultId)
+        : (folderAccessIndex[n.vaultId] && (n.folder in folderAccessIndex[n.vaultId])
+            ? folderAccessIndex[n.vaultId][n.folder] : true);   /* not loaded yet -> assume writable */
+      head.appendChild(accessBadge(folderWritable,
+        folderWritable ? 'You can add and edit notes in this folder' : READONLY_TITLE));
 
       /* a vault's own row is not a folder, so it can be dropped onto but not renamed */
       if (!n.isVaultRoot){
@@ -1543,7 +1595,7 @@
   markBtn.addEventListener('click', enterDraw);
 
   function enterDraw(){
-    if (!player) return;
+    if (!player || !sessionWritable) return;
     clearHideTimer();
     overlayRemaining = 0;
     hideOverlay();
@@ -2034,7 +2086,8 @@
     del.type = 'button';
     del.className = 'cmt-del';
     del.textContent = '✕';
-    del.title = 'Delete this comment';
+    del.title = sessionWritable ? 'Delete this comment' : READONLY_TITLE;
+    del.disabled = !sessionWritable;
     del.addEventListener('click', function(e){
       e.stopPropagation();
       if (!confirm('Delete this comment?')) return;
@@ -2051,12 +2104,16 @@
     var input = document.createElement('input');
     input.type = 'text';
     input.className = 'cmt-input';
-    input.placeholder = userName ? 'Add a comment as ' + userName + '…' : 'Add a comment…';
+    input.placeholder = !sessionWritable ? 'Read-only — comments cannot be added'
+      : (userName ? 'Add a comment as ' + userName + '…' : 'Add a comment…');
     input.setAttribute('data-note-id', note.id);
+    input.disabled = !sessionWritable;
     var post = document.createElement('button');
     post.type = 'button';
     post.className = 'cmt-post';
     post.textContent = 'Post';
+    post.disabled = !sessionWritable;
+    if (!sessionWritable){ input.title = READONLY_TITLE; post.title = READONLY_TITLE; }
 
     function submit(){
       if (!addComment(note, input.value)) return;
@@ -2374,6 +2431,29 @@
     };
   }
 
+  /* A small badge saying whether this coach can write here right now - shared between
+     the vault list and the folder tree, since both need the same open/shut-lock signal. */
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var LOCK_OPEN_D = 'M4.5 7V5a3.5 3.5 0 0 1 6.5-1.8M3.5 7h8v6h-8z';
+  var LOCK_SHUT_D = 'M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v6h-9z';
+  function accessBadge(writable, title){
+    var el = document.createElement('span');
+    el.className = 'access-badge' + (writable ? '' : ' read-only');
+    el.title = title;
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', writable ? LOCK_OPEN_D : LOCK_SHUT_D);
+    svg.appendChild(path);
+    el.appendChild(svg);
+    var sr = document.createElement('span');
+    sr.className = 'sr';
+    sr.textContent = title;
+    el.appendChild(sr);
+    return el;
+  }
+
   function renderVaultList(){
     var host = $('vault-list');
     if (!host) return;
@@ -2399,6 +2479,11 @@
       main.appendChild(name);
       main.appendChild(meta);
       row.appendChild(main);
+
+      if (v.available){
+        row.appendChild(accessBadge(v.writable,
+          v.writable ? 'You can add and edit notes in this vault' : READONLY_TITLE));
+      }
 
       if (v.isDefault){
         var tag = document.createElement('span');
@@ -2566,7 +2651,8 @@
       var del = document.createElement('button');
       del.className = 'note-del';
       del.textContent = '✕';
-      del.title = 'Delete note';
+      del.title = sessionWritable ? 'Delete note' : READONLY_TITLE;
+      del.disabled = !sessionWritable;
       del.addEventListener('click', function(e){ e.stopPropagation(); removeNote(note.id); });
 
       item.appendChild(body); item.appendChild(view); item.appendChild(del);
@@ -2617,6 +2703,7 @@
   }
 
   function removeNote(id){
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return; }
     if (!confirm('Delete this note?')) return;
     var gone = null;
     notes = notes.filter(function(n){
@@ -2713,6 +2800,7 @@
   /* Back into the notes, and off the trash list. The store drops its tombstone when it
      sees the id again, which is what makes the restore survive a reload. */
   function restoreNote(index){
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return; }
     var k = trashKey();
     if (!k) return;
     readTrash().then(function(list){
@@ -3221,6 +3309,7 @@
     $('summary-modal-sub').textContent = displayName();
     renderSummaryModalList();
     highlightCurrentNote();
+    applySummaryAccess();
     summaryModal.classList.add('open');
     summaryModalText.focus();
   }
@@ -3356,11 +3445,15 @@
         });
         summaryValue = best.text || '';
         setSummaryStatus('From ' + (best.author || 'another coach') + ' · edit to make it yours');
-        store.set(k, { text: summaryValue, updated: Date.now(), author: userName });
+        writabilityCheck.then(function(writable){
+          if (summaryKey() !== k || !writable) return;
+          store.set(k, { text: summaryValue, updated: Date.now(), author: userName });
+        });
       }
       summaryModalText.value = summaryValue;
       summaryOthers = others;
       renderSummaryOthers();
+      applySummaryAccess();
     });
   }
 

@@ -9,6 +9,7 @@
   --accent-dim:rgba(255,77,157,.18);
   --accent-2:#3ce8e0; --accent-2-dim:rgba(60,232,224,.16);
   --danger:#ff5f6d;
+  --warn:#e8a33c;
   --glow:0 0 14px rgba(255,77,157,.4);
   --glow-2:0 0 14px rgba(60,232,224,.35);
   --field:#150f28;          /* input and textarea ground */
@@ -275,6 +276,15 @@ input[type=file]{ display:none; }
   stroke-linecap:round; stroke-linejoin:round; }
 .refresh-btn.spinning svg{ animation:refresh-spin .7s linear infinite; }
 @keyframes refresh-spin{ to{ transform:rotate(360deg); } }
+
+/* a small status badge, not a control - whether this coach can write here right now */
+.access-badge{ width:22px; height:22px; padding:0; flex-shrink:0;
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:6px; border:1px solid var(--border); color:var(--text-dim); }
+.access-badge svg{ width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.6;
+  stroke-linecap:round; stroke-linejoin:round; }
+.access-badge.read-only{ border-color:rgba(232,163,60,.5); background:rgba(232,163,60,.1);
+  color:var(--warn); }
 .sessions-tree{ flex:1; min-height:0; overflow-y:auto; padding:10px 12px;
   display:flex; flex-direction:column; gap:2px; }
 .sessions-foot{ padding:9px 16px; border-top:1px solid var(--border); flex-shrink:0;
@@ -453,6 +463,7 @@ input[type=file]{ display:none; }
   border-radius:5px; color:var(--text); font-family:inherit; font-size:.78rem;
   padding:4px 7px; }
 .cmt-input::placeholder{ color:var(--text-dim); opacity:.7; }
+.cmt-input:disabled{ opacity:.4; cursor:not-allowed; }
 /* Post appears once there is something to post; Enter works either way */
 .cmt-post{ display:none; padding:4px 9px; font-size:.74rem; }
 .cmt-add.ready .cmt-post{ display:inline-block; }

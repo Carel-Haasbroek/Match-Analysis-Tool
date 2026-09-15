@@ -147,9 +147,11 @@ ipcMain.handle('vault:list', () => vaultRows());
 
 /* folders, which are real directories in a vault */
 ipcMain.handle('vault:folders', (e, id) => store.folders(id));
+ipcMain.handle('vault:folderAccess', (e, id) => store.folderAccess(id));
 ipcMain.handle('folder:create', (e, id, rel) => store.createFolder(id, rel));
 ipcMain.handle('folder:rename', (e, id, a, b) => store.renameFolder(id, a, b));
 ipcMain.handle('folder:remove', (e, id, rel) => store.removeFolder(id, rel));
+ipcMain.handle('session:writable', (e, key) => store.sessionWritable(key));
 
 /* dragging a session into another vault moves its files between roots */
 ipcMain.handle('session:toVault', (e, key, toVaultId, groupPath) =>

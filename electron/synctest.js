@@ -397,6 +397,69 @@ function main(){
 
   fs.rmSync(dupRoot, { recursive: true, force: true });
 
+  /* ---------- read/write access ---------- */
+  /*
+   * A Google Drive or Dropbox folder shared as Viewer refuses every write while
+   * reading fine - the vault/comments bug's other shape. writableDir() has to agree
+   * with what a real write does, not just with what the filesystem reports: on
+   * Windows, fs.accessSync(dir, W_OK) reports a directory locked by an NTFS deny-ACE
+   * as writable (found empirically while building this), so the real check is a
+   * probe write instead - and this test locks a real folder with a real deny-ACE,
+   * not a stand-in, to prove the two actually agree.
+   */
+  console.log('\nread/write access');
+
+  const { execFileSync } = require('child_process');
+  const accessRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-access-'));
+  const accessUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-access-cfg-'));
+
+  const accessVaults = new Vaults(accessUserData, accessRoot);
+  const accessStore = new VaultStore(accessVaults, path.join(accessUserData, 'prefs.json'));
+  accessStore.setAuthor('joe-7f3a');
+
+  const AKEY = 'vnotes:access.mp4_5';
+  accessStore.createFolder(accessVaults.first().id, 'Comp 2026');
+  accessStore.set('vnotes:index', JSON.stringify([{ key: AKEY, customName: 'Access test' }]));
+  accessStore.set(AKEY, JSON.stringify([{ id: 'x1', time: 1, text: 'before locking' }]));
+
+  const groupDir = path.join(accessRoot, 'Comp 2026');
+  const sessionDir = accessStore.storeFor(accessVaults.first().id).sessionPath(AKEY);
+  /* three explicit, non-recursive locks rather than one /T pass over the tree - a
+     recursive icacls /deny /T on a directory you are denying yourself write to can
+     lose the ability to keep traversing partway through and fail on its own children.
+     WD,AD (create files / create subfolders) rather than the basic W letter: W turned
+     out to also block listing the directory on this machine, which would make every
+     other folder inside a locked vault vanish from folders() too - not what a real
+     Viewer share does, where you can still see everything and only creating is denied. */
+  const lockTargets = [accessRoot, groupDir, sessionDir];
+
+  ok('the vault is writable before locking anything',
+     accessVaults.list()[0].writable, JSON.stringify(accessVaults.list()));
+  ok('so is the group folder',
+     accessStore.folderAccess(accessVaults.first().id)['Comp 2026'] === true);
+  ok('and the session itself', accessStore.sessionWritable(AKEY));
+
+  lockTargets.forEach((dir) => {
+    execFileSync('icacls', [dir, '/deny', process.env.USERNAME + ':(WD,AD)']);
+  });
+
+  try {
+    ok('the vault reports not writable once locked', !accessVaults.list()[0].writable);
+    ok('so does the group folder',
+       accessStore.folderAccess(accessVaults.first().id)['Comp 2026'] === false);
+    ok('so does the session', !accessStore.sessionWritable(AKEY));
+    eq('but the note still reads back unchanged - the check never blocks reads',
+       JSON.parse(accessStore.get(AKEY))[0].text, 'before locking');
+  } finally {
+    /* must come off before cleanup, or rmSync hits the same deny */
+    lockTargets.forEach((dir) => {
+      try { execFileSync('icacls', [dir, '/reset']); } catch (e) {}
+    });
+  }
+
+  fs.rmSync(accessRoot, { recursive: true, force: true });
+  fs.rmSync(accessUserData, { recursive: true, force: true });
+
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(legacyRoot, { recursive: true, force: true });
   fs.rmSync(fresh, { recursive: true, force: true });

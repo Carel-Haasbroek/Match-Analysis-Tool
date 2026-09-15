@@ -42,9 +42,11 @@ contextBridge.exposeInMainWorld('desktop', {
 
   /* folders, and moving a session into another vault */
   folders: (id) => ipcRenderer.invoke('vault:folders', id),
+  folderAccess: (id) => ipcRenderer.invoke('vault:folderAccess', id),
   folderCreate: (id, rel) => ipcRenderer.invoke('folder:create', id, rel),
   folderRename: (id, a, b) => ipcRenderer.invoke('folder:rename', id, a, b),
   folderRemove: (id, rel) => ipcRenderer.invoke('folder:remove', id, rel),
+  sessionWritable: (key) => ipcRenderer.invoke('session:writable', key),
   moveToVault: (key, toVaultId, groupPath) =>
     ipcRenderer.invoke('session:toVault', key, toVaultId, groupPath)
 });
