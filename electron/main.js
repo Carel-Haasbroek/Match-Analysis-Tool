@@ -3,6 +3,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, MenuItem, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
 
 const { Store } = require('./store');
 const { FolderStore } = require('./folderstore');
@@ -100,6 +101,29 @@ ipcMain.handle('app:reveal', (e, target) => {
   shell.openPath(target || dataDir.dir);
   return true;
 });
+
+/* A startup check, not an updater: this only ever reports what's out there and lets
+   shell.openExternal hand the actual download to the user's own browser. Any failure -
+   offline, GitHub unreachable, rate-limited, a response that doesn't parse - resolves
+   null rather than rejecting, since an update check must never interrupt startup. */
+ipcMain.handle('app:checkUpdate', () => new Promise((resolve) => {
+  const req = https.get(
+    'https://api.github.com/repos/Carel-Haasbroek/Match-Analysis-Tool/releases/latest',
+    { headers: { 'User-Agent': 'Video-Notes' } },   /* GitHub's API refuses requests with none */
+    (res) => {
+      let body = '';
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => {
+        try {
+          const rel = JSON.parse(body);
+          resolve({ latest: (rel.tag_name || '').replace(/^v/, ''), url: rel.html_url });
+        } catch (e) { resolve(null); }
+      });
+    });
+  req.on('error', () => resolve(null));
+  req.setTimeout(5000, () => { req.destroy(); resolve(null); });
+}));
+ipcMain.handle('app:openExternal', (e, url) => { shell.openExternal(url); return true; });
 
 /* ---------- vaults ---------- */
 /* Counting sessions means opening the vault, so it is done here rather than asked of

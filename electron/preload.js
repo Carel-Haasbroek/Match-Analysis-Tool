@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('desktop', {
   dataDir: () => ipcRenderer.invoke('app:dataDir'),
   version: () => ipcRenderer.invoke('app:version'),
   reveal: (target) => ipcRenderer.invoke('app:reveal', target),
+  checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   moveSession: (key, groupPath) => ipcRenderer.invoke('session:move', key, groupPath),
 
   /* vaults: named root folders, all live at once */
