@@ -154,8 +154,10 @@
     return '';
   }
 
-  function keyFor(file){
-    return withVault(defaultVault(),
+  /* vaultId is which vault to key into - omit it for a genuinely new session (lands
+     wherever new sessions go), pass the entry's own vault when reopening a known one. */
+  function keyFor(file, vaultId){
+    return withVault(vaultId === undefined ? defaultVault() : vaultId,
       'vnotes:' + (file.name + '_' + file.size).replace(/[^a-zA-Z0-9_.-]/g,'_').slice(0,150));
   }
   function setStatus(msg){ statusEl.textContent = msg; }
@@ -634,7 +636,10 @@
   }
 
   function openFileDescriptor(d, expectKey){
-    var key = keyFor({ name: d.name, size: d.size });
+    /* reopening a known session keys into the vault it actually lives in, not
+       whichever vault is currently default - the file only reads as "different" now
+       when it genuinely is, not because of which vault it happened to be filed under */
+    var key = keyFor({ name: d.name, size: d.size }, expectKey ? vaultOf(expectKey) : undefined);
     pendingNotice = (expectKey && expectKey !== key)
       ? 'That is a different file — starting a fresh set of notes.'
       : '';
@@ -644,10 +649,10 @@
     });
   }
 
-  function loadYouTubeVideo(videoId, startAt, label){
+  function loadYouTubeVideo(videoId, startAt, label, vaultId){
     openSource(function(){ return createYouTubeSource(videoId, startAt); }, {
       kind: 'youtube',
-      key: withVault(defaultVault(), 'vnotes:yt:' + videoId),
+      key: withVault(vaultId === undefined ? defaultVault() : vaultId, 'vnotes:yt:' + videoId),
       label: label || ('YouTube · ' + videoId),
       videoId: videoId,
       url: 'https://www.youtube.com/watch?v=' + videoId
@@ -664,8 +669,8 @@
      conversion-free. The source timestamp is not lost: the bounds live on the session,
      so absolute = segment.start + note.time whenever it is wanted. */
 
-  function clipKey(videoId, start, end){
-    return withVault(defaultVault(),
+  function clipKey(videoId, start, end, vaultId){
+    return withVault(vaultId === undefined ? defaultVault() : vaultId,
       'vnotes:yt:' + videoId + '@' + start.toFixed(2) + '-' + end.toFixed(2));
   }
 
@@ -719,7 +724,7 @@
     return api;
   }
 
-  function loadYouTubeClip(videoId, start, end, label){
+  function loadYouTubeClip(videoId, start, end, label, vaultId){
     /* Held as the session's name rather than its auto label: otherwise YouTube's
        title arrives on ready and overwrites it. It stays renameable like any other. */
     pendingClipName = label || null;
@@ -727,7 +732,7 @@
       return clipSource(createYouTubeSource(videoId, start, end), start, end);
     }, {
       kind: 'youtube',
-      key: clipKey(videoId, start, end),
+      key: clipKey(videoId, start, end, vaultId),
       label: label || ('Clip · ' + fmt(start) + '–' + fmt(end)),
       videoId: videoId,
       url: 'https://www.youtube.com/watch?v=' + videoId,
@@ -745,7 +750,8 @@
     for (var i = 0; i < library.length; i++){
       if (innerOf(library[i].key) === 'vnotes:yt:' + p.videoId){ known = library[i]; break; }
     }
-    loadYouTubeVideo(p.videoId, p.startAt, known && known.label);
+    loadYouTubeVideo(p.videoId, p.startAt, known && known.label,
+      known ? vaultOf(known.key) : undefined);
     return true;
   }
 
@@ -850,10 +856,11 @@
 
   function openEntry(entry){
     if (entry.kind === 'youtube' && entry.videoId){
+      var v = vaultOf(entry.key);
       if (entry.segment){
-        loadYouTubeClip(entry.videoId, entry.segment.start, entry.segment.end, entry.label);
+        loadYouTubeClip(entry.videoId, entry.segment.start, entry.segment.end, entry.label, v);
       } else {
-        loadYouTubeVideo(entry.videoId, 0, entry.label);   /* customName applied by refreshName */
+        loadYouTubeVideo(entry.videoId, 0, entry.label, v);   /* customName applied by refreshName */
       }
       return;
     }
