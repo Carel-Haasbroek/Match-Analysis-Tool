@@ -22,6 +22,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 
+const { launch } = require('./proc');
+
 const ROOT = path.join(__dirname, '..');
 const EXT = process.platform === 'win32' ? '.exe' : '';
 
@@ -47,8 +49,10 @@ class Tools {
    *   userData     the app's per-user folder
    *   resources    process.resourcesPath of a packaged app, else null
    *   override     a directory to look in first, for tests - ignored in a packaged app
-   *   fixed        { 'yt-dlp': {exe, args}, ffmpeg: {...} } - exact commands, for tests
+   *   fixed        { 'yt-dlp': {exe, args, env}, ffmpeg: {...} } - exact commands, for tests
    *   config       the contents of build/tools.json (which JS runtime yt-dlp is given)
+   *   versionOf    (exe, args) => Promise<string>, replaceable by a test
+   *   updateArgs   what is passed to yt-dlp to update it; ['-U'] unless a test says otherwise
    */
   constructor(opts){
     opts = opts || {};
@@ -58,6 +62,8 @@ class Tools {
     this.override = this.packaged ? null : (opts.override || null);
     this.fixed = opts.fixed || null;
     this.config = opts.config || readConfig(this.resources);
+    this.versionOf = opts.versionOf || null;
+    this.updateArgs = opts.updateArgs || ['-U'];
     this._versions = new Map();
   }
 
@@ -70,12 +76,29 @@ class Tools {
     return out;
   }
 
-  /* {exe, args, dir} or null. `name` is 'yt-dlp' or 'ffmpeg'. */
+  /* The folder an updated yt-dlp is kept in: the user's, not the app's, because the
+     app's folder may be read-only and is replaced wholesale by a new version. */
+  updatedDir(){ return this.userData ? path.join(this.userData, 'tools') : null; }
+
+  /* {exe, args, env, dir} or null. `name` is 'yt-dlp' or 'ffmpeg'. */
   find(name){
-    if (this.fixed && this.fixed[name]) return Object.assign({ args: [], dir: path.dirname(this.fixed[name].exe) }, this.fixed[name]);
+    if (this.fixed && this.fixed[name]){
+      return Object.assign({ args: [], env: {}, dir: path.dirname(this.fixed[name].exe) }, this.fixed[name]);
+    }
     for (const dir of this.dirs()){
       const exe = path.join(dir, name + EXT);
-      if (isFile(exe)) return { exe, args: [], dir };
+      if (isFile(exe)) return { exe, args: [], env: {}, dir };
+    }
+    return null;
+  }
+
+  /* The copy that came with the app, ignoring any the user has updated since. */
+  bundled(name){
+    const skip = this.updatedDir();
+    for (const dir of this.dirs()){
+      if (skip && dir === skip) continue;
+      const exe = path.join(dir, name + EXT);
+      if (isFile(exe)) return { exe, args: [], env: {}, dir };
     }
     return null;
   }
@@ -102,7 +125,7 @@ class Tools {
     const t = this.find('yt-dlp');
     if (!t) return null;
     const rt = this.runtime();
-    return { exe: t.exe, args: t.args.slice(), runtimeArgs: rt.args, env: rt.env, dir: t.dir };
+    return { exe: t.exe, args: t.args.slice(), runtimeArgs: rt.args, env: Object.assign({}, t.env, rt.env), dir: t.dir };
   }
 
   /* Run a tool with --version and report what it prints. Cached: the answer cannot
@@ -110,27 +133,78 @@ class Tools {
   version(name){
     if (this._versions.has(name)) return this._versions.get(name);
     const t = this.find(name);
-    const p = new Promise((resolve) => {
-      if (!t){ resolve(''); return; }
-      const arg = name === 'ffmpeg' ? ['-version'] : ['--version'];
-      execFile(t.exe, t.args.concat(arg), { timeout: 15000, windowsHide: true,
-        env: Object.assign({}, process.env, this.runtime().env) }, (err, stdout) => {
-        if (err){ resolve(''); return; }
-        resolve(name === 'ffmpeg' ? ffmpegVersion(stdout) : String(stdout).trim().split(/\r?\n/)[0]);
-      });
-    });
+    const p = t ? this._probe(name, t) : Promise.resolve('');
     this._versions.set(name, p);
     return p;
   }
 
+  _probe(name, t){
+    const arg = name === 'ffmpeg' ? ['-version'] : ['--version'];
+    if (this.versionOf) return Promise.resolve(this.versionOf(t.exe, t.args.concat(arg)));
+    return new Promise((resolve) => {
+      execFile(t.exe, t.args.concat(arg), { timeout: 15000, windowsHide: true,
+        env: Object.assign({}, process.env, t.env, this.runtime().env) }, (err, stdout) => {
+        if (err){ resolve(''); return; }
+        resolve(name === 'ffmpeg' ? ffmpegVersion(stdout) : String(stdout).trim().split(/\r?\n/)[0]);
+      });
+    });
+  }
+
   forgetVersions(){ this._versions.clear(); }
+
+  /*
+   * A yt-dlp the user updated is kept for good, so a new version of this app that comes
+   * with a newer one would be overruled by it for ever. Called once at startup: if the
+   * copy that shipped is newer than the updated one, the updated one is removed and the
+   * shipped one is used again.
+   */
+  async reconcile(){
+    const dir = this.updatedDir();
+    if (!dir) return { removed: false };
+    const mine = path.join(dir, 'yt-dlp' + EXT);
+    const shipped = this.bundled('yt-dlp');
+    if (!isFile(mine) || !shipped) return { removed: false };
+
+    const [a, b] = await Promise.all([this._probe('yt-dlp', { exe: mine, args: [], env: {} }), this._probe('yt-dlp', shipped)]);
+    if (!a || !b) return { removed: false };
+    if (versionNumber(b) < versionNumber(a)) return { removed: false };
+    try { fs.unlinkSync(mine); } catch (e) { return { removed: false }; }
+    this.forgetVersions();
+    return { removed: true, was: a, now: b };
+  }
+
+  /*
+   * Update yt-dlp from the Preferences button. Never automatic: the app only reaches out
+   * when the person asks. The shipped copy is copied into the user's folder and that copy
+   * updates itself in place, which is how yt-dlp's own Windows build is meant to be updated.
+   * Resolves { ok, message, status }.
+   */
+  async updateYtdlp(){
+    const shipped = this.bundled('yt-dlp');
+    const dir = this.updatedDir();
+    if (!shipped || !dir) return { ok: false, message: 'The video downloader is not installed.' };
+    const mine = path.join(dir, 'yt-dlp' + EXT);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      if (!isFile(mine)) fs.copyFileSync(shipped.exe, mine);
+    } catch (e) {
+      return { ok: false, message: 'The updated downloader could not be saved: ' + (e && e.message || e) };
+    }
+
+    const r = await launch({ exe: mine, args: [], env: this.runtime().env }, this.updateArgs, { cwd: dir, keepStdout: true, timeoutMs: 180000 });
+    this.forgetVersions();
+    const text = (r.stdout + '\n' + r.stderr).trim().split(/\r?\n/).filter(Boolean).pop() || '';
+    if (r.timedOut) return { ok: false, message: 'The update took too long. Check the internet connection and try again.', status: await this.status() };
+    if (r.code !== 0) return { ok: false, message: 'The update did not work: ' + text.replace(/^ERROR:\s*/i, '').slice(0, 200), status: await this.status() };
+    return { ok: true, message: text.slice(0, 200) || 'Up to date.', status: await this.status() };
+  }
 
   /* Everything the Preferences panel and the download modal want to know. */
   async status(){
     const y = this.find('yt-dlp'), f = this.find('ffmpeg');
     const [yv, fv] = await Promise.all([this.version('yt-dlp'), this.version('ffmpeg')]);
     return {
-      ytdlp: y ? { path: y.exe, version: yv, updated: !!(this.userData && y.dir === path.join(this.userData, 'tools')) } : null,
+      ytdlp: y ? { path: y.exe, version: yv, updated: !!(this.updatedDir() && y.dir === this.updatedDir()) } : null,
       ffmpeg: f ? { path: f.exe, version: fv } : null,
       ready: !!(y && f && yv && fv)
     };

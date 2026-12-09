@@ -11,6 +11,9 @@ const { Vaults } = require('./vaults');
 const { VaultStore } = require('./vaultstore');
 const { resolveDataDir, migrateIfNeeded } = require('./datadir');
 const { createServer } = require('./server');
+const { Tools } = require('./tools');
+const { createDownloader } = require('./ytdl');
+const { createExporter } = require('./clipexport');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -21,6 +24,9 @@ let dataDir = null;          /* { dir, kind } - the first vault, where legacy ke
 let migration = null;        /* what happened on first run, reported to the window */
 let http = null;
 let port = 0;
+let tools = null;            /* yt-dlp and ffmpeg, found in the app's own folders */
+let downloader = null;
+let exporter = null;
 
 function createWindow(){
   /* A packaged app takes its window icon from the exe. Running from source there is
@@ -222,6 +228,79 @@ function describe(filePath){
   };
 }
 
+/* ---------- downloading a video, and cutting clips ---------- */
+/* The programs that do the work are yt-dlp and ffmpeg, shipped with the app and found
+   only in its own folders (electron/tools.js). The window never names a program or a
+   command: it sends a link, or a file and two times, and this process builds the rest. */
+
+function sendToWindow(channel, payload){
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+/* where downloads and exported clips go unless the person chose somewhere else */
+function defaultDownloadDir(){ return path.join(app.getPath('downloads'), 'Video Notes'); }
+function downloadDir(dir){ return (typeof dir === 'string' && path.isAbsolute(dir)) ? dir : defaultDownloadDir(); }
+
+ipcMain.handle('tools:status', () => tools.status());
+ipcMain.handle('tools:update', () => tools.updateYtdlp());
+
+ipcMain.handle('dl:defaultDir', () => defaultDownloadDir());
+ipcMain.handle('dl:chooseDir', async (e, current) => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choose where downloads and clips are saved',
+    defaultPath: downloadDir(current),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  return (r.canceled || !r.filePaths.length) ? null : r.filePaths[0];
+});
+ipcMain.handle('dl:openDir', (e, dir) => {
+  const d = downloadDir(dir);
+  try { fs.mkdirSync(d, { recursive: true }); } catch (err) {}
+  shell.openPath(d);
+  return true;
+});
+ipcMain.handle('shell:show', (e, file) => {
+  if (typeof file === 'string' && path.isAbsolute(file) && fs.existsSync(file)) shell.showItemInFolder(file);
+  return true;
+});
+
+ipcMain.handle('ytdl:probe', (e, link) => downloader.probe(link));
+ipcMain.handle('ytdl:start', async (e, link, o) => {
+  o = o || {};
+  const r = await downloader.start(link, {
+    dir: downloadDir(o.dir),
+    height: o.height,
+    expectedBytes: typeof o.expectedBytes === 'number' ? o.expectedBytes : 0
+  });
+  /* the same shape a video chosen from disk has, so it opens as an ordinary session */
+  if (r.ok) r.file = describe(r.path);
+  return r;
+});
+ipcMain.handle('ytdl:cancel', () => { downloader.cancel(); return true; });
+
+ipcMain.handle('clip:export', (e, job) => {
+  job = job || {};
+  return exporter.exportClip({
+    id: job.id, src: job.src, start: job.start, end: job.end, name: job.name,
+    sessionName: job.sessionName, rotation: job.rotation, quick: !!job.quick,
+    duration: job.duration, srcBytes: job.srcBytes,
+    dir: downloadDir(job.dir)
+  });
+});
+ipcMain.handle('clip:cancel', () => { exporter.cancel(); return true; });
+
+/* A test can stand scripts in for yt-dlp and ffmpeg through this variable. A packaged
+   app ignores it, so nobody can redirect what a shipped app runs. */
+function testTools(){
+  if (app.isPackaged || !process.env.VN_TEST_TOOLS) return null;
+  try { return JSON.parse(process.env.VN_TEST_TOOLS); } catch (e) { return null; }
+}
+
+app.on('before-quit', () => {
+  if (downloader) downloader.shutdown();
+  if (exporter) exporter.shutdown();
+});
+
 app.whenReady().then(async () => {
   /* The folder notes lived in before vaults existed becomes the first vault, in place. */
   dataDir = resolveDataDir(app);
@@ -253,6 +332,17 @@ app.whenReady().then(async () => {
   session.defaultSession.setSpellCheckerLanguages(
     session.defaultSession.availableSpellCheckerLanguages.includes(locale) ? [locale] : ['en-US']
   );
+
+  tools = new Tools({
+    userData: app.getPath('userData'),
+    resources: app.isPackaged ? process.resourcesPath : null,
+    packaged: app.isPackaged,
+    fixed: testTools()
+  });
+  downloader = createDownloader({ tools, onProgress: (p) => sendToWindow('ytdl:progress', p) });
+  exporter = createExporter({ tools, onProgress: (p) => sendToWindow('clip:progress', p) });
+  /* an updated yt-dlp must not outstay a newer one that shipped with a new version */
+  tools.reconcile().catch(() => {});
 
   http = createServer({ root: ROOT });
   port = await http.listen();

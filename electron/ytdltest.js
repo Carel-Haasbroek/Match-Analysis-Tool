@@ -167,6 +167,53 @@ async function tools(){
   ok('Electron can be the JS engine', rt.args[0] === '--js-runtimes' && rt.args[1] === 'node:' + process.execPath && rt.env.ELECTRON_RUN_AS_NODE === '1');
   eq('and with nothing configured there are no extra arguments', toolsWith({}).runtime().args.length, 0);
   eq('the fake reports a version', await toolsWith({}).version('yt-dlp'), '2099.01.01');
+
+  console.log('\nkeeping the downloader up to date');
+  const exeName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+  const ud3 = path.join(SANDBOX, 'ud3'), res3 = path.join(SANDBOX, 'res3');
+  fs.mkdirSync(path.join(ud3, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(res3, 'tools'), { recursive: true });
+  const mine3 = path.join(ud3, 'tools', exeName), shipped3 = path.join(res3, 'tools', exeName);
+  fs.writeFileSync(mine3, 'mine');
+  fs.writeFileSync(shipped3, 'shipped');
+  const versions = {};
+  versions[mine3] = '2026.01.01';
+  versions[shipped3] = '2026.06.01';
+  const t3 = new Tools({ userData: ud3, resources: res3, packaged: true, config: {}, versionOf: (exe) => Promise.resolve(versions[exe] || '') });
+  eq('the copy that shipped is found apart from the updated one', t3.bundled('yt-dlp').exe, shipped3);
+  eq('while an updated copy is the one that is used', t3.find('yt-dlp').exe, mine3);
+  let rec = await t3.reconcile();
+  ok('an updated copy that is older than the shipped one is dropped', rec.removed && !fs.existsSync(mine3), JSON.stringify(rec));
+  eq('and the shipped one is used again', t3.find('yt-dlp').exe, shipped3);
+
+  fs.writeFileSync(mine3, 'mine');
+  versions[mine3] = '2026.09.09';
+  rec = await t3.reconcile();
+  ok('one that is newer stays', !rec.removed && fs.existsSync(mine3), JSON.stringify(rec));
+  fs.writeFileSync(mine3, 'mine');
+  versions[mine3] = '';
+  rec = await t3.reconcile();
+  ok('one that will not report a version is left alone rather than guessed at', !rec.removed && fs.existsSync(mine3));
+
+  /* Update, with node standing in for yt-dlp: the copy is made, run, and reported on. */
+  const updater = path.join(SANDBOX, 'updater.js');
+  fs.writeFileSync(updater, "console.log('Updated yt-dlp to stable@2099.02.02');");
+  const ud5 = path.join(SANDBOX, 'ud5'), res5 = path.join(SANDBOX, 'res5');
+  fs.mkdirSync(path.join(res5, 'tools'), { recursive: true });
+  fs.copyFileSync(process.execPath, path.join(res5, 'tools', exeName));
+  const t5 = new Tools({ userData: ud5, resources: res5, packaged: true, config: {}, updateArgs: [updater],
+                         versionOf: () => Promise.resolve('2099.02.02') });
+  const up = await t5.updateYtdlp();
+  ok('Update runs the downloader and passes on what it said', up.ok && /Updated yt-dlp/.test(up.message), JSON.stringify(up));
+  ok('the updated copy is kept in the user\'s folder, not the app\'s',
+     fs.existsSync(path.join(ud5, 'tools', exeName)) && up.status && up.status.ytdlp.updated === true);
+  ok('and the shipped one is untouched', fs.statSync(path.join(res5, 'tools', exeName)).size === fs.statSync(process.execPath).size);
+
+  const t6 = new Tools({ userData: path.join(SANDBOX, 'ud6'), resources: res5, packaged: true, config: {}, updateArgs: ['-e', 'process.exit(3)'], versionOf: () => Promise.resolve('1') });
+  const bad = await t6.updateYtdlp();
+  ok('a failed update says so, and the original keeps working', !bad.ok && /did not work/.test(bad.message), JSON.stringify(bad));
+  const t7 = new Tools({ userData: path.join(SANDBOX, 'ud7'), resources: path.join(SANDBOX, 'nowhere'), packaged: true, config: {} });
+  ok('with nothing installed it says that instead', (await t7.updateYtdlp()).ok === false);
 }
 
 async function running(){

@@ -12,9 +12,10 @@
  * a plain sentence rather than recorded.
  */
 
-const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+
+const { killTree, launch, freeBytesOf } = require('./proc');
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -166,24 +167,6 @@ function summarize(json){
   };
 }
 
-/* Stop a program and everything it started. yt-dlp starts ffmpeg, and on Windows
-   killing the parent leaves the child running. */
-function killTree(child){
-  if (!child || !child.pid) return;
-  if (process.platform === 'win32'){
-    try { execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {}); }
-    catch (e) {}
-    return;
-  }
-  try { process.kill(-child.pid, 'SIGKILL'); }
-  catch (e) { try { child.kill('SIGKILL'); } catch (e2) {} }
-}
-
-function freeBytesOf(dir){
-  try { const s = fs.statfsSync(dir); return s.bavail * s.bsize; }
-  catch (e) { return null; }
-}
-
 /*
  * The runner. One download at a time: a second would only fight the first for the
  * connection, and a queue is more than this needs.
@@ -205,50 +188,6 @@ function createDownloader(opts){
     return Object.assign({ ffmpegDir: ff ? ff.dir : null }, c);
   }
 
-  /* Start the program and collect what it says. onLine sees stdout line by line. */
-  function launch(cmd, args, o){
-    return new Promise((resolve) => {
-      let child;
-      try {
-        child = spawn(cmd.exe, cmd.args.concat(args), {
-          cwd: o.cwd || undefined,
-          env: Object.assign({}, process.env, cmd.env),
-          windowsHide: true,
-          shell: false,
-          detached: process.platform !== 'win32',
-          stdio: ['ignore', 'pipe', 'pipe']
-        });
-      } catch (e){
-        resolve({ code: -1, stdout: '', stderr: String(e && e.message || e), child: null });
-        return;
-      }
-      let out = '', err = '', carry = '';
-      const handle = { child, cancelled: false, cancel(){ this.cancelled = true; killTree(child); } };
-      if (o.onStart) o.onStart(handle);
-
-      child.stdout.on('data', (b) => {
-        const s = b.toString('utf8');
-        if (o.keepStdout) out += s;
-        if (o.onLine){
-          carry += s;
-          const lines = carry.split(/\r?\n/);
-          carry = lines.pop();
-          lines.forEach((l) => o.onLine(l));
-        }
-      });
-      child.stderr.on('data', (b) => { err = (err + b.toString('utf8')).slice(-8000); });
-      child.on('error', (e) => { err += String(e && e.message || e); });
-      child.on('close', (code) => {
-        if (o.onLine && carry) o.onLine(carry);
-        resolve({ code: code === null ? -1 : code, stdout: out, stderr: err, cancelled: handle.cancelled });
-      });
-      if (o.timeoutMs){
-        const t = setTimeout(() => { handle.timedOut = true; handle.cancel(); }, o.timeoutMs);
-        child.on('close', () => clearTimeout(t));
-      }
-    });
-  }
-
   async function probe(input){
     const id = parseVideoId(input);
     if (!id) return { ok: false, error: { code: 'link', message: 'That does not look like a YouTube link.' } };
@@ -256,6 +195,9 @@ function createDownloader(opts){
     if (!cmd) return { ok: false, error: { code: 'tools', message: 'The video downloader is not installed.' } };
 
     const r = await launch(cmd, buildProbeArgs(id, cmd.runtimeArgs), { keepStdout: true, timeoutMs: 90000 });
+    if (r.timedOut){
+      return { ok: false, error: { code: 'network', message: 'YouTube did not answer in time. Check the internet connection and try again.' } };
+    }
     if (r.code !== 0) return { ok: false, error: classifyError(r.stderr) };
     let json;
     try { json = JSON.parse(r.stdout); }
@@ -309,25 +251,20 @@ function createDownloader(opts){
       onProgress(Object.assign({ id, phase, stream }, p || {}));
     }
 
-    const done = new Promise((resolve) => {
-      launch(cmd, args, {
-        cwd: dir,
-        onStart(h){ active = h; send({}, true); },
-        onLine(line){
-          const p = parseProgress(line);
-          if (p){ phase = 'downloading'; send(p); return; }
-          if (line.indexOf('vn-file:') === 0){ finalPath = line.slice('vn-file:'.length).trim(); return; }
-          if (/^\[download\]\s+Destination:/i.test(line)){ stream++; phase = 'downloading'; send({ percent: 0 }, true); return; }
-          if (/^\[Merger\]|^\[VideoRemuxer\]|^\[ExtractAudio\]/i.test(line)){ phase = 'merging'; send({}, true); }
-        }
-      }).then(resolve);
+    const r = await launch(cmd, args, {
+      cwd: dir,
+      onStart(h){ active = h; send({}, true); },
+      onLine(line){
+        const p = parseProgress(line);
+        if (p){ phase = 'downloading'; send(p); return; }
+        if (line.indexOf('vn-file:') === 0){ finalPath = line.slice('vn-file:'.length).trim(); return; }
+        if (/^\[download\]\s+Destination:/i.test(line)){ stream++; phase = 'downloading'; send({ percent: 0 }, true); return; }
+        if (/^\[Merger\]|^\[VideoRemuxer\]|^\[ExtractAudio\]/i.test(line)){ phase = 'merging'; send({}, true); }
+      }
     });
-
-    const r = await done;
-    const was = active;
     active = null;
 
-    if (was && was.cancelled) return { ok: false, error: { code: 'cancelled', message: 'Cancelled.' } };
+    if (r.cancelled) return { ok: false, error: { code: 'cancelled', message: 'Cancelled.' } };
     if (r.code !== 0) return { ok: false, error: classifyError(r.stderr || r.stdout) };
 
     /* yt-dlp reports where the finished file is. If it did not, the one it made is the
