@@ -211,6 +211,15 @@ Artifacts land in `dist/installer/` and `dist/portable/`; `dist/win-unpacked/` i
 intermediate both are built from. The first build downloads a Windows toolchain, so give it
 a few minutes.
 
+It first runs `npm run tools`, which fetches the programs the app ships with for
+downloading and cutting video — yt-dlp, a small JavaScript engine for it (QuickJS-ng) and
+ffmpeg, about 140 MB to download — into `build/tools/` (git-ignored). They are pinned by
+version and SHA-256 in `build/tools.json`; a file that does not match is refused and
+deleted, and a second run touches no network. To move to a newer one, change its entry in
+`tools.json` (the hash comes from the publisher's own checksum file) and run
+`npm run tools -- --force`. ffmpeg is the bulk of the installer's extra size. Their licences
+— ffmpeg and the yt-dlp executable are GPL — ship beside them in `THIRD-PARTY-NOTICES.md`.
+
 ### Releasing
 
 Tagging a version is what publishes it. A workflow builds on Windows and uploads both exes
@@ -284,6 +293,34 @@ says so and offers to point at its new location — your notes reattach either w
 Folders nest, and they are real folders: grouping a session moves its folder inside the
 `Notes` tree, so what you see on the home screen is what you see in Explorer.
 
+**Downloading a YouTube video** — paste its link in **+ New session** and click
+**Download…** (or open the video and click **Download video…** beside the clip controls).
+Pick a quality and it saves into the folder under **Preferences → Downloads and clips**
+(your *Downloads* folder, in a **Video Notes** folder, unless you change it). It has to be a
+*finished* video: a stream that is still live, or has not started, is turned down with a
+plain sentence. The first time, you are asked to confirm you may save the video — only save
+what is yours or what you have permission to keep; YouTube's terms do not allow the rest.
+When it is done it opens as a session of its own, as an ordinary video file (so it plays
+offline and you can draw on any frame), and if the YouTube version had notes you are offered
+them on the new one. The originals stay where they were.
+
+It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the app carries. YouTube changes
+things from time to time and an old downloader stops working; **Update downloader** in
+Preferences fetches the newest one, and only when you click it.
+
+**Cutting clips to share** — on a video file, mark where a clip starts and ends with
+<kbd>I</kbd> and <kbd>O</kbd>, then press <kbd>C</kbd> (or **Add clip**). It lands in the
+**Clips** tab with the cursor in its name: type the name of the person it is for. Each clip
+can be played, trimmed (**In** / **Out** take the current moment), renamed and removed, and
+shows as a bar on the timeline. **Export** saves it as an ordinary video file — just the
+picture and sound — in `Clips/<session>/<name>.mp4` under the same folder, and **Export
+all** does every clip that is not saved yet. Clips are re-encoded so they start exactly where
+you marked them and play on any phone; **Quick cut** copies instead, which is instant but can
+start a few seconds early. A clip is never exported over another file (a second one is
+`Name (2).mp4`), and removing a clip never deletes the file made from it. A session's clips
+are kept beside its notes in a `clips.<name>.json` file, one per coach like the notes, so
+clips made by two coaches on the same session merge instead of overwriting each other.
+
 **Look** — eight themes on the home screen, including MS-DOS phosphor green, an amber CRT,
 Windows 95 grey with proper bevels, Game Boy olive, blueprint, paper for daylight and
 vaporwave. The pen colours are deliberately left alone by all of them: those are your
@@ -294,11 +331,19 @@ content, not decoration.
 ## Development
 
 ```bash
-npm test                          # store and byte-range streaming, headless
+npm test                          # store, shared records, downloader, clip export and the
+                                  # tool fetcher, headless and offline
 npx electron electron/smoke.js       # launches the real window and checks it
 npx electron electron/commenttest.js # names, threads and merging, in the real window
+npx electron electron/clipstest.js   # the Clips tab, with ffmpeg replaced by a stand-in
+npx electron electron/downloadtest.js # the download window, with yt-dlp replaced by one
+npm run tools                     # fetches yt-dlp, QuickJS-ng and ffmpeg into build/tools
 npm run icon                      # regenerates build/icon.ico from build/make-icon.js
 ```
+
+None of the tests reaches YouTube. The downloader and the cutter are replaced by the scripts
+in `electron/fixtures/` (`VN_TEST_TOOLS`, honoured only when the app is not packaged), and
+the real ones are looked for in the app's own folders only — never on `PATH`.
 
 The app itself is three files — `app.html`, `styles.css`, `app.js` — with no build
 step and no framework. `electron/` adds the desktop shell: a loopback server (which is what

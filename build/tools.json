@@ -1,0 +1,43 @@
+{
+  "about": "The programs this app ships with, pinned by version and SHA-256. `npm run tools` downloads them into build/tools/ and refuses anything whose hash differs. To update one: change its version, url and sha256 together (the hash comes from the publisher's own checksum file), run `npm run tools -- --force`, and read build/fetch-tools.js's checks go green.",
+
+  "tools": {
+    "yt-dlp": {
+      "what": "downloads a YouTube video",
+      "version": "2026.12.06",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.exe",
+      "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5",
+      "file": "yt-dlp.exe",
+      "license": "Unlicense",
+      "homepage": "https://github.com/yt-dlp/yt-dlp"
+    },
+    "quickjs": {
+      "what": "the small JavaScript engine yt-dlp needs to read YouTube pages",
+      "version": "0.18.0",
+      "url": "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-windows-x86_64.exe",
+      "sha256": "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7",
+      "file": "qjs.exe",
+      "license": "MIT",
+      "homepage": "https://github.com/quickjs-ng/quickjs"
+    },
+    "ffmpeg": {
+      "what": "cuts clips, and joins a downloaded video's picture to its sound",
+      "version": "9.1",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "extract": {
+        "ffmpeg.exe": "bin/ffmpeg.exe",
+        "FFMPEG-LICENSE.txt": "LICENSE"
+      },
+      "license": "GPL-3.0 (this build)",
+      "homepage": "https://www.gyan.dev/ffmpeg/builds/",
+      "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+    }
+  },
+
+  "jsRuntime": {
+    "kind": "bundled",
+    "name": "quickjs",
+    "file": "qjs.exe"
+  }
+}

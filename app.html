@@ -152,11 +152,14 @@
       <div class="controls-bar">
         <div class="clip-control hidden" id="clip-control">
           <span class="label">Clip</span>
-          <button type="button" id="clip-in-btn" title="Set the clip's start at the current moment">Set in</button>
-          <button type="button" id="clip-out-btn" title="Set the clip's end at the current moment">Set out</button>
+          <button type="button" id="clip-in-btn" title="Set the clip's start at the current moment (I)">Set in</button>
+          <button type="button" id="clip-out-btn" title="Set the clip's end at the current moment (O)">Set out</button>
           <span class="clip-range mono" id="clip-range">&mdash;</span>
           <button type="button" id="clip-make-btn" disabled title="Create a clip session from these marks">Make clip</button>
+          <button type="button" id="clip-add-btn" class="hidden" disabled title="Add a clip from these marks (C)">Add clip</button>
           <button type="button" id="clip-reset-btn" title="Clear the marks">&#10005;</button>
+          <button type="button" id="clip-download-btn" class="hidden"
+                  title="Save this video on this computer, so you can cut clips from it">Download video&hellip;</button>
         </div>
         <span class="grow"></span>
       </div>
@@ -204,10 +207,16 @@
 
     <aside class="notes-panel">
       <header>
-        <div class="panel-tabs">
-          <span class="panel-tab selected">
+        <div class="panel-tabs" role="tablist">
+          <button type="button" class="panel-tab selected" id="tab-notes" role="tab"
+                  aria-selected="true" aria-controls="pane-notes">
             <span id="notes-heading">Notes</span>
-          </span>
+          </button>
+          <button type="button" class="panel-tab hidden" id="tab-clips" role="tab"
+                  aria-selected="false" aria-controls="pane-clips"
+                  title="Cut parts of this video into clips you can send to people">
+            <span id="clips-heading">Clips</span>
+          </button>
         </div>
         <span class="grow"></span>
         <button type="button" class="hidden" id="share-clip-btn" title="Save this clip as a file you can send to someone">Share clip</button>
@@ -217,6 +226,20 @@
       <div class="pane" id="pane-notes">
         <div class="notes-list" id="notes-list"></div>
         <button type="button" class="link-btn hidden" id="trash-btn"></button>
+      </div>
+
+      <div class="pane hidden" id="pane-clips" role="tabpanel">
+        <div class="clips-bar">
+          <label class="seg-check" title="Copies the picture instead of re-encoding it: instant, but a clip can start a few seconds early, and it cannot be turned round">
+            <input type="checkbox" id="clips-quick">
+            <span>Quick cut</span>
+          </label>
+          <span class="grow"></span>
+          <button type="button" id="clips-folder-btn" title="Open the folder clips are saved in">Open folder</button>
+          <button type="button" id="clips-all-btn" class="primary">Export all</button>
+        </div>
+        <div class="clips-list" id="clips-list"></div>
+        <p class="clips-hint" id="clips-hint"></p>
       </div>
 
     </aside>
@@ -302,12 +325,66 @@
       <div class="seg-error" id="segment-error" role="alert"></div>
       <div class="seg-actions">
         <button type="button" id="segment-file-btn">Choose a video file&hellip;</button>
+        <button type="button" id="segment-download-btn"
+                title="Save the YouTube video on this computer, so you can cut clips from it">Download&hellip;</button>
         <span class="grow"></span>
         <button type="button" id="segment-cancel">Cancel</button>
         <button type="submit" class="primary">Open</button>
       </div>
     </form>
     <p class="seg-hint">Your notes stay on this device &mdash; nothing is uploaded.</p>
+  </div>
+</div>
+
+<div class="lightbox" id="download-modal">
+  <div class="segment-panel download-panel">
+    <h2>Download a YouTube video</h2>
+    <p class="name-hint" id="dl-lead">The video is saved on this computer as an ordinary file, so you can
+      cut clips from it and watch it without the internet. It has to be finished: a stream that
+      is still live cannot be downloaded.</p>
+
+    <div class="dl-lookup" id="dl-lookup"></div>
+
+    <div class="dl-card hidden" id="dl-card">
+      <img id="dl-thumb" alt="">
+      <div class="dl-meta">
+        <div class="dl-title" id="dl-title"></div>
+        <div class="dl-sub" id="dl-sub"></div>
+      </div>
+    </div>
+
+    <div class="dl-options hidden" id="dl-options">
+      <label class="seg-row">
+        <span class="seg-label">Quality</span>
+        <select id="dl-quality"></select>
+      </label>
+      <div class="seg-row">
+        <span class="seg-label">Saved in</span>
+        <div class="dl-dest">
+          <span class="dl-dest-path mono" id="dl-dest"></span>
+          <button type="button" id="dl-dest-change">Change&hellip;</button>
+        </div>
+      </div>
+      <label class="seg-check dl-ack" id="dl-ack-row">
+        <input type="checkbox" id="dl-ack">
+        <span>I made this video, or I have permission to save it. YouTube's terms do not
+          allow downloading videos that are not yours.</span>
+      </label>
+    </div>
+
+    <div class="dl-progress hidden" id="dl-progress">
+      <div class="dl-bar"><i id="dl-bar-fill"></i></div>
+      <div class="dl-progress-text mono" id="dl-progress-text"></div>
+    </div>
+
+    <div class="seg-error" id="dl-error" role="alert"></div>
+    <div class="seg-actions">
+      <button type="button" id="dl-update" class="hidden"
+              title="Get the newest version of the downloader from its own web site">Update downloader</button>
+      <span class="grow"></span>
+      <button type="button" id="dl-cancel">Cancel</button>
+      <button type="button" id="dl-start" class="primary" disabled>Download</button>
+    </div>
   </div>
 </div>
 
@@ -339,6 +416,26 @@
     <div class="theme-block">
       <h3>Look</h3>
       <div class="theme-row" id="theme-row"></div>
+    </div>
+
+    <div class="who-block downloads-block">
+      <h3>Downloads and clips</h3>
+      <div class="who-row">
+        <span class="who-label">Saved in</span>
+        <strong class="who-name mono" id="dl-dir-text">&hellip;</strong>
+        <button type="button" id="dl-dir-change">Change&hellip;</button>
+        <button type="button" id="dl-dir-open">Open</button>
+      </div>
+      <p class="backup-hint">Videos you download and clips you cut are saved here. Clips go in a
+        folder named for their session.</p>
+      <div class="who-row">
+        <span class="who-label">Video tools</span>
+        <span class="tools-line mono" id="tools-line">&hellip;</span>
+        <button type="button" id="tools-update">Update downloader</button>
+      </div>
+      <p class="backup-hint" id="tools-hint">The downloader and the video cutter come with the
+        app. YouTube changes now and then and the downloader has to keep up: if a download stops
+        working, update it here. That is the only time the app reaches out for it.</p>
     </div>
 
     <div class="backup-block">
@@ -410,6 +507,36 @@
       <p><strong>Pause at notes</strong> stops playback on every marked moment, which is the
         quickest way to walk through a match you have already been through once.</p>
 
+      <h3>Downloading a YouTube video</h3>
+      <p>A video on YouTube can be saved on this computer, which is what lets you cut it into
+        clips. In <strong>+ New session</strong> paste the link and click
+        <strong>Download&hellip;</strong>, or open the video and click <strong>Download
+        video&hellip;</strong> beside the clip controls. Pick a quality, and it downloads into
+        the folder under <strong>Preferences &rarr; Downloads and clips</strong>.</p>
+      <p>It has to be a <em>finished</em> video: a stream that is still live, or has not
+        started, cannot be downloaded &mdash; come back once it has ended. When it is done it
+        opens as a session of its own, as an ordinary file, and if the YouTube version had
+        notes you are offered them on the new one. The originals stay where they were.</p>
+      <p>Only save videos that are yours, or that you have permission to keep: YouTube's terms
+        do not allow downloading other people's. If a download stops working, YouTube has
+        probably changed something; <strong>Update downloader</strong> in Preferences gets the
+        newest version.</p>
+
+      <h3>Cutting clips to share</h3>
+      <p>On a video file, mark where a clip starts and ends &mdash; <kbd>I</kbd> and
+        <kbd>O</kbd>, or <strong>Set in</strong> and <strong>Set out</strong> &mdash; then
+        press <kbd>C</kbd> or <strong>Add clip</strong>. It appears in the <strong>Clips</strong>
+        tab with the cursor in its name: type the name of the person it is for. A thin bar on
+        the timeline shows where each clip sits.</p>
+      <p><strong>Export</strong> saves the clip as an ordinary video file, just the picture and
+        sound, in a folder named for the session under your downloads folder. It is
+        re-encoded so it starts exactly where you marked it and plays on any phone.
+        <strong>Export all</strong> does the lot, and a clip you have already saved is not
+        saved twice. <strong>Quick cut</strong> copies instead of re-encoding: instant, but a
+        clip can start a few seconds early, and it cannot turn a rotated picture round.
+        <strong>In</strong> and <strong>Out</strong> on a clip move its start or end to
+        wherever the video is now. Removing a clip never deletes a file you saved from it.</p>
+
       <h3>Keyboard</h3>
       <table class="help-keys">
         <tr><td><kbd>Space</kbd></td><td>play / pause</td></tr>
@@ -417,6 +544,8 @@
         <tr><td><kbd>N</kbd></td><td>play on and stop at the next marked moment</td></tr>
         <tr><td><kbd>M</kbd></td><td>mute</td></tr>
         <tr><td><kbd>R</kbd></td><td>rotate the video, for footage shot sideways</td></tr>
+        <tr><td><kbd>I</kbd> <kbd>O</kbd></td><td>mark where a clip starts / ends</td></tr>
+        <tr><td><kbd>C</kbd></td><td>add the clip you have marked</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>undo the last shape while drawing</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>clear the drawing on screen, or close what is open</td></tr>
       </table>

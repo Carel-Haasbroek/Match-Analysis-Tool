@@ -109,13 +109,18 @@ class Tools {
   runtime(){
     const rt = (this.config && this.config.jsRuntime) || {};
     if (rt.kind === 'electron-node'){
-      /* Electron is a Node: with this variable set it behaves as one. yt-dlp starts it
-         as the "node" runtime, so nothing else has to be shipped. */
+      /* Electron is a Node: with this variable set it behaves as one, so nothing else has
+         to be shipped. Not what ships today - yt-dlp wants Node 22 or newer, and the
+         Electron this app is on carries 20 - but it is the cheapest route the day that
+         changes, and it is how the tests give the stand-in downloader an "engine". */
       return { args: ['--js-runtimes', 'node:' + process.execPath], env: { ELECTRON_RUN_AS_NODE: '1' } };
     }
     if (rt.kind === 'bundled' && rt.file){
       const exe = this.find(path.basename(rt.file, path.extname(rt.file)));
-      if (exe) return { args: ['--js-runtimes', (rt.name || 'quickjs') + ':' + exe.exe], env: {} };
+      /* --no-js-runtimes first: yt-dlp enables Deno by default and prefers it, so without
+         it a Deno that happens to be on this PC's PATH would be used instead of the
+         engine this app shipped - the same stray-program problem as for ffmpeg. */
+      if (exe) return { args: ['--no-js-runtimes', '--js-runtimes', (rt.name || 'quickjs') + ':' + exe.exe], env: {} };
     }
     return { args: [], env: {} };
   }
@@ -180,6 +185,11 @@ class Tools {
    * Resolves { ok, message, status }.
    */
   async updateYtdlp(){
+    /* A stand-in for yt-dlp (a test) is not something to update, and an update reaches
+       the network - which no test may do, least of all by finding the real one. */
+    if (this.fixed && this.fixed['yt-dlp']){
+      return { ok: false, message: 'The downloader cannot be updated in this mode.', status: await this.status() };
+    }
     const shipped = this.bundled('yt-dlp');
     const dir = this.updatedDir();
     if (!shipped || !dir) return { ok: false, message: 'The video downloader is not installed.' };

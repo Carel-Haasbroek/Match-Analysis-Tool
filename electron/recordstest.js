@@ -130,11 +130,10 @@ function main(){
   eq('the second coach sees the first coach\'s clips with nothing imported',
      names(clipsOf(amy)), 'Ben|Amy');
 
-  /* she renames one and adds one of her own, then saves the whole list back */
-  const mine = clipsOf(amy);
-  mine.filter((c) => c.id === 'k2')[0].name = 'Benjamin';
-  mine.push({ id: 'k3', name: 'Cat', start: 200, end: 230 });
-  amy.set(CLIPS, JSON.stringify({ clips: mine }));
+  /* she renames one and adds one of her own, and sends only those two */
+  const renamed = clipsOf(amy).filter((c) => c.id === 'k2')[0];
+  renamed.name = 'Benjamin';
+  amy.set(CLIPS, JSON.stringify({ clips: [renamed, { id: 'k3', name: 'Cat', start: 200, end: 230 }] }));
 
   ok('she gets a file of her own', filesIn(root).indexOf('clips.amy-2b91.json') >= 0);
   eq('and the first coach\'s file is exactly as it was', sha(clipFile), hash);
@@ -148,8 +147,8 @@ function main(){
      clipsOf(joe).filter((c) => c.id === 'k1')[0].by, 'joe-7f3a');
 
   console.log('\ndeleting');
-  /* Joe deletes Amy's new clip and his own Amy clip */
-  joe.set(CLIPS, JSON.stringify({ clips: clipsOf(joe).filter((c) => c.id !== 'k3' && c.id !== 'k1') }));
+  /* Joe deletes Amy's new clip and his own first one, by saying which */
+  joe.set(CLIPS, JSON.stringify({ removed: { clips: ['k3', 'k1'] } }));
   eq('a deletion reaches the other coach', names(clipsOf(amy)), 'Benjamin');
   const amyAfter = JSON.parse(fs.readFileSync(fileOf(root, 'clips.amy-2b91.json'), 'utf8'));
   ok('but her record of it is still on her disk, only hidden',
@@ -157,11 +156,40 @@ function main(){
   ok('and so is his own', JSON.parse(fs.readFileSync(clipFile, 'utf8')).records.clips.some((c) => c.id === 'k1'));
 
   /* the same id edited later comes back */
-  const back = clipsOf(amy);
-  back.push({ id: 'k3', name: 'Cat (again)', start: 200, end: 230 });
-  amy.set(CLIPS, JSON.stringify({ clips: back }));
+  amy.set(CLIPS, JSON.stringify({ clips: [{ id: 'k3', name: 'Cat (again)', start: 200, end: 230 }] }));
   eq('an edit after the deletion restores it for everybody',
      names(clipsOf(joe)), 'Benjamin|Cat (again)');
+
+  console.log('\na window that has been open a while');
+  /* Joe's window reads the list now, and keeps it */
+  const stale = clipsOf(joe);
+  eq('he is looking at the list as it is', names(stale), 'Benjamin|Cat (again)');
+
+  /* meanwhile Amy adds one and deletes another */
+  amy.set(CLIPS, JSON.stringify({
+    clips: [{ id: 'k4', name: 'Dan', start: 300, end: 330 }],
+    removed: { clips: ['k3'] }
+  }));
+  eq('she has made her changes', names(clipsOf(amy)), 'Benjamin|Dan');
+
+  /* then Joe renames something in his stale window, and sends only that */
+  const oneEdit = stale.filter((c) => c.id === 'k2')[0];
+  oneEdit.name = 'Ben J';
+  joe.set(CLIPS, JSON.stringify({ clips: [oneEdit] }));
+  eq('his rename lands', clipsOf(joe).filter((c) => c.id === 'k2')[0].name, 'Ben J');
+  ok('the clip she added meanwhile is still there', clipsOf(joe).some((c) => c.id === 'k4'), names(clipsOf(joe)));
+  ok('and the one she deleted has not come back', !clipsOf(joe).some((c) => c.id === 'k3'), names(clipsOf(joe)));
+
+  /* removing something that is already gone changes nothing on disk */
+  const joeFileHash = sha(clipFile);
+  joe.set(CLIPS, JSON.stringify({ removed: { clips: ['k3', 'nope'] } }));
+  eq('removing what is not there does not touch the file', sha(clipFile), joeFileHash);
+
+  /* an id both removed and sent comes out as sent */
+  joe.set(CLIPS, JSON.stringify({ clips: [{ id: 'k5', name: 'Eve', start: 1, end: 2 }], removed: { clips: ['k5'] } }));
+  ok('sending and removing one id in one save leaves it there', clipsOf(joe).some((c) => c.id === 'k5'));
+  joe.set(CLIPS, JSON.stringify({ removed: { clips: ['k5'] } }));
+  ok('and removing it afterwards takes it away', !clipsOf(joe).some((c) => c.id === 'k5'));
 
   console.log('\nthe folder and the key');
   ok('keys() lists the clips so a backup can find them',

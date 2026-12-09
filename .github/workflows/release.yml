@@ -57,10 +57,34 @@ jobs:
       # locally rather than here.
       - run: npm test
 
+      # The programs the app ships with to download and cut video: yt-dlp, a small
+      # JavaScript engine for it, and ffmpeg. They are pinned by version and SHA-256 in
+      # build/tools.json and refused if a byte differs. Cached on that file's contents, so
+      # a release that changes nothing about them does not download ~150 MB again.
+      - name: Cache the bundled video tools
+        uses: actions/cache@v4
+        with:
+          path: build/tools
+          key: video-tools-${{ hashFiles('build/tools.json') }}
+
+      - name: Fetch the bundled video tools
+        run: node build/fetch-tools.js
+
       # Not `npm run dist`: that appends the local tidy-up step, which has nothing to
       # do here and would run after publishing anyway.
       - name: Build
         run: npx electron-builder --publish never
+
+      # An app built without the tools looks identical until somebody tries to download
+      # a video, so look rather than assume.
+      - name: The video tools are in the build
+        shell: bash
+        run: |
+          dir=dist/win-unpacked/resources/tools
+          ls -l "$dir" || { echo "no tools folder in the build"; exit 1; }
+          for f in yt-dlp.exe qjs.exe ffmpeg.exe tools.json THIRD-PARTY-NOTICES.md; do
+            test -s "$dir/$f" || { echo "missing from the build: $f"; exit 1; }
+          done
 
       # Uploaded by name, rather than by electron-builder's own publisher.
       #

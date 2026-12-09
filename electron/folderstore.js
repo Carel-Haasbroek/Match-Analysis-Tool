@@ -607,14 +607,21 @@ class FolderStore {
   }
 
   /*
-   * `incoming` is the whole merged view the renderer was holding, edited. What gets
-   * written is the difference between that and what is on disk: a record that is new or
-   * changed goes into this coach's file with a fresh `updated`, and one that has gone is
-   * recorded as a tombstone. Records that are merely present are left exactly where they
-   * are, wherever they came from, so opening and saving never claims anyone's work.
+   * What a save sends is what changed, not the list it was working from:
    *
-   * A collection the renderer did not send is left alone, so a caller that only knows
-   * about one of them cannot wipe the other.
+   *   { clips: [ ...records that are new or edited... ],
+   *     removed: { clips: [ ...ids the person deleted... ] } }
+   *
+   * That is the whole contract, and it is what keeps a shared vault safe. A window that
+   * has been open for an hour holds an hour-old copy of the list; if saving sent the
+   * list, then saving one rename would delete whatever another coach added meanwhile and
+   * bring back whatever they deleted. Sending only the change means a record nobody
+   * touched is never rewritten, never deleted and never resurrected by someone else's
+   * save, and the merge on read does the rest.
+   *
+   * Each new or edited record is stamped with who and when, and goes into this coach's
+   * file only. A record that is already exactly as sent is left alone, and a save that
+   * changes nothing does not touch the disk at all.
    */
   _writeRecords(fam, sessionKey, incoming){
     const dirs = this._allDirs(sessionKey);
@@ -631,38 +638,44 @@ class FolderStore {
 
     const now = Date.now();
     let changed = false;
+    const removals = (incoming.removed && typeof incoming.removed === 'object') ? incoming.removed : {};
 
     for (const n of Object.keys(fam.sets)){
-      if (!Array.isArray(incoming[n])) continue;
       const have = new Map(before.merged[n].map((r) => [r.id, r]));
-      const sent = new Set();
+      const goneAt = new Map(before.gone[n]);
 
+      /* deletions first, so an id that is both removed and sent comes out as sent */
+      if (Array.isArray(removals[n])){
+        for (const id of removals[n]){
+          const was = have.get(id);
+          if (!was) continue;                                  /* not there to remove */
+          const at = Math.max(now, (was.updated || 0) + 1);
+          removed[n] = removed[n].filter((t) => t && t.id !== id);
+          removed[n].push({ id, at });
+          goneAt.set(id, at);
+          have.delete(id);
+          changed = true;
+        }
+      }
+
+      if (!Array.isArray(incoming[n])) continue;
       for (const r of incoming[n]){
         if (!r || typeof r.id === 'undefined') continue;
-        sent.add(r.id);
         const was = have.get(r.id);
-        if (was && sameRecord(was, r)) continue;               /* present and unchanged */
+        if (was && sameRecord(was, r)) continue;               /* already exactly this */
 
         /* newer than the version it replaces and than any deletion of it, so an edit
            always beats the thing it is editing */
-        const updated = Math.max(now, (was ? (was.updated || 0) + 1 : 0),
-                                 (before.gone[n].has(r.id) ? before.gone[n].get(r.id) + 1 : 0));
+        const updated = Math.max(now, was ? (was.updated || 0) + 1 : 0,
+                                 goneAt.has(r.id) ? goneAt.get(r.id) + 1 : 0);
         const next = Object.assign({}, r, { updated, by: this.author });
         const at = records[n].findIndex((x) => x && x.id === r.id);
         if (at >= 0) records[n][at] = next; else records[n].push(next);
-        changed = true;
-      }
-
-      for (const [id, was] of have){
-        if (sent.has(id)) continue;
-        removed[n] = removed[n].filter((t) => t && t.id !== id);
-        removed[n].push({ id, at: Math.max(now, (was.updated || 0) + 1) });
+        have.set(r.id, next);
         changed = true;
       }
     }
 
-    /* a save that changes nothing must not touch the disk, or the folder would be
-       created, and a Drive sync kicked off, by merely opening a session */
     if (!changed) return true;
 
     const dir = writeDir || this.sessionDir(sessionKey, this._hintFor(sessionKey));

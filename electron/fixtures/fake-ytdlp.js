@@ -11,10 +11,13 @@
  *   LiveStream1   a stream that is live right now
  *   UpcomingVid   a stream that has not started
  *   PrivateVid1   fails the way a private video does
+ *   BotCheckVid   fails the way a YouTube that has grown suspicious does (an update may fix it)
  *   NoSpaceHere   fails the way a full drive does
  *   SlowDownloa   downloads for a minute, with a child of its own, for cancelling
  *
  * Every run appends its argv to the file named in FAKE_YTDLP_LOG, one JSON line each.
+ * FAKE_YTDLP_PAYLOAD names a file to deliver as the download, so a window test gets
+ * something it can actually play.
  */
 
 const fs = require('fs');
@@ -39,6 +42,7 @@ const finish = (code) => process.stdout.write('', () => process.exit(code || 0))
 
 async function main(){
   if (id === 'PrivateVid1'){ console.error('ERROR: [youtube] ' + id + ': Private video. Sign in if you\'ve been granted access'); process.exit(1); }
+  if (id === 'BotCheckVid'){ console.error('ERROR: [youtube] ' + id + ': Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.'); process.exit(1); }
   if (id === 'NoSpaceHere' && args.indexOf('-J') < 0){ console.error('ERROR: unable to write data: [Errno 28] No space left on device'); process.exit(1); }
 
   if (args.indexOf('-J') >= 0){
@@ -80,7 +84,9 @@ async function main(){
   await wait(60);
   console.log('[vn] 400 NA 400 8000 0');
   console.log('[Merger] Merging formats into "' + out + '"');
-  fs.writeFileSync(out, Buffer.alloc(2048, 7));
+  /* a playable file when a test supplies one, otherwise a few meaningless bytes */
+  if (process.env.FAKE_YTDLP_PAYLOAD) fs.copyFileSync(process.env.FAKE_YTDLP_PAYLOAD, out);
+  else fs.writeFileSync(out, Buffer.alloc(2048, 7));
   console.log('vn-file:' + out);
   finish(0);
 }

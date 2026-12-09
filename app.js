@@ -552,6 +552,8 @@
     markBtn.title = READONLY_TITLE;
     renderNotes();              /* rebuilds comment composers/delete buttons, which read sessionWritable */
     applySummaryAccess();
+    updateClipUi();             /* the clips list is the same kind of thing: look, don't touch */
+    renderClips();
   }
 
   function applySummaryAccess(){
@@ -591,6 +593,7 @@
     rate = 1;
     rotation = 0;
     clipIn = clipOut = null;
+    resetClips();          /* the last session's clips are not this one's */
     noticeUntil = 0; /* a new source supersedes any notice about the previous one */
     setStatus(src.kind === 'youtube' ? 'Loading the YouTube player…' : '');
 
@@ -627,6 +630,7 @@
       var prev = lastSyncTime;      /* read before syncOverlay advances it */
       syncOverlay(t);
       considerStop(prev, t);
+      markClipAt(t);
     };
 
     p.onPlayState = function(playing){
@@ -659,6 +663,7 @@
     });
     writabilityCheck = checkSessionWritable();
     loadSummary();
+    loadClips();
   }
 
   function loadFileVideo(file, expectKey){
@@ -670,23 +675,29 @@
 
   /* The desktop route: a remembered path, streamed. The key is still name + size,
      so a video reopened this way lands on the notes it already had. */
-  function loadFilePath(info, expectKey){
+  /* extra, for a video this app has just downloaded: { vault } is where the session
+     goes (the vault of the YouTube session it came from), { downloadedFrom } is where
+     the file came from, kept on the session so it is never a mystery */
+  function loadFilePath(info, expectKey, extra){
     openFileDescriptor({
       name: info.name, size: info.size, url: info.url, revoke: false, path: info.path
-    }, expectKey);
+    }, expectKey, extra);
   }
 
-  function openFileDescriptor(d, expectKey){
+  function openFileDescriptor(d, expectKey, extra){
+    extra = extra || {};
     /* reopening a known session keys into the vault it actually lives in, not
        whichever vault is currently default - the file only reads as "different" now
        when it genuinely is, not because of which vault it happened to be filed under */
-    var key = keyFor({ name: d.name, size: d.size }, expectKey ? vaultOf(expectKey) : undefined);
+    var vaultId = expectKey ? vaultOf(expectKey) : extra.vault;
+    var key = keyFor({ name: d.name, size: d.size }, vaultId);
     pendingNotice = (expectKey && expectKey !== key)
       ? 'That is a different file — starting a fresh set of notes.'
       : '';
     openSource(function(){ return createFileSource(d); }, {
       kind: 'file', key: key, label: d.name,
-      fileName: d.name, fileSize: d.size, filePath: d.path || null
+      fileName: d.name, fileSize: d.size, filePath: d.path || null,
+      downloadedFrom: extra.downloadedFrom || null
     });
   }
 
@@ -864,6 +875,7 @@
     entry.fileSize = source.fileSize || null;
     if (source.filePath) entry.filePath = source.filePath;
     if (source.segment) entry.segment = source.segment;
+    if (source.downloadedFrom) entry.downloadedFrom = source.downloadedFrom;
     entry.noteCount = notes.length;
     entry.lastOpened = Date.now();
     library.unshift(entry);
@@ -1584,6 +1596,20 @@
     if (e.key === 'n' || e.key === 'N') playToNextNote();
     if (e.key === 'm' || e.key === 'M') muteBtn.click();
     if (e.key === 'r' || e.key === 'R') rotateBtn.click();
+    /* I and O mark where a clip starts and ends, C adds it - whenever the clip controls
+       are on screen, which is a video file or a whole YouTube video, and never while
+       drawing, or with a modifier held (Ctrl+C is copy) */
+    if (!drawing && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !$('clip-control').classList.contains('hidden') &&
+        !document.querySelector('.lightbox.open')){
+      var k = e.key.toLowerCase();
+      if (k === 'i') $('clip-in-btn').click();
+      if (k === 'o') $('clip-out-btn').click();
+      if (k === 'c'){
+        var go = $('clip-add-btn').classList.contains('hidden') ? $('clip-make-btn') : $('clip-add-btn');
+        if (!go.disabled) go.click();
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && drawing){
       e.preventDefault();
       shapes.pop();
@@ -1762,7 +1788,10 @@
       theme: theme,
       userName: userName,
       legacyAuthor: legacyAuthor,
-      authorId: authorId
+      authorId: authorId,
+      downloadDir: dlDir,
+      downloadAck: downloadAck,
+      quickCut: quickCut
     });
   }
 
@@ -1794,6 +1823,9 @@
       applySound();
       applyTheme(typeof p.theme === 'string' ? p.theme : '', false);
       userName = typeof p.userName === 'string' ? p.userName : '';
+      dlDir = typeof p.downloadDir === 'string' ? p.downloadDir : '';
+      downloadAck = !!p.downloadAck;
+      quickCut = !!p.quickCut;
       legacyAuthor = typeof p.legacyAuthor === 'string' ? p.legacyAuthor : '';
       authorId = typeof p.authorId === 'string' && p.authorId ? p.authorId
                                                              : Math.random().toString(36).slice(2, 6);
@@ -2316,6 +2348,7 @@
   $('settings-btn').addEventListener('click', function(){
     settingsModal.classList.add('open');
     loadVaults();
+    refreshTools();
   });
   $('settings-close').addEventListener('click', closeSettings);
   wireModal(settingsModal, closeSettings);
@@ -2673,6 +2706,33 @@
     var d = player ? player.getDuration() : 0;
     if (!d || !isFinite(d)) return;
 
+    /* the clips of this video, as thin bars under the note marks; and the one being
+       marked out right now, dashed, until it is added */
+    if (clipsAvailable()){
+      var bar = function(a, b, title, cls){
+        var r = document.createElement('div');
+        r.className = 'mark-range' + (cls ? ' ' + cls : '');
+        r.style.left = (Math.max(0, a / d) * 100) + '%';
+        r.style.width = (Math.max(0.2, Math.min(1, b / d) - Math.max(0, a / d) ) * 100) + '%';
+        r.title = title;
+        markStrip.appendChild(r);
+        return r;
+      };
+      if (clipIn !== null && clipOut !== null && clipOut > clipIn){
+        bar(clipIn, clipOut, 'The clip being marked: ' + fmt(clipIn) + ' – ' + fmt(clipOut), 'pending');
+      }
+      clips.forEach(function(c){
+        var r = bar(c.start, c.end, c.name + ' · ' + fmt(c.start) + ' – ' + fmt(c.end),
+                    c.id === currentClipId ? 'current' : '');
+        r.addEventListener('click', function(){
+          showTab('clips');
+          setCurrentClip(c.id);
+          jumpTo(c.start);
+          var row = document.querySelector('.clip-row[data-id="' + c.id + '"]');
+          if (row) row.scrollIntoView({ block: 'nearest' });
+        });
+      });
+    }
     [clipIn, clipOut].forEach(function(t, i){
       if (t === null || t === undefined) return;
       var e = document.createElement('div');
@@ -3011,11 +3071,19 @@
 
   function updateClipUi(){
     var box = $('clip-control');
-    /* only offered on a full YouTube video: a clip of a clip is confusing, and a
-       local file cannot be shared because the recipient has no copy of it */
-    var can = !!player && source && source.kind === 'youtube' && !isClip();
+    /* On a full YouTube video the marks make a clip *session*: a clip of a clip is
+       confusing, so a segment does not offer it. On a video file they add a clip to
+       the Clips tab, which can be saved as a file of its own. */
+    var yt = !!player && !!source && source.kind === 'youtube' && !isClip();
+    var file = clipsAvailable();
+    var can = yt || file;
     box.classList.toggle('hidden', !can);
     $('share-clip-btn').classList.toggle('hidden', !isClip());
+    $('tab-clips').classList.toggle('hidden', !file);
+    if (!file && clipTab === 'clips') showTab('notes');
+    $('clip-make-btn').classList.toggle('hidden', !yt);
+    $('clip-download-btn').classList.toggle('hidden', !yt);
+    $('clip-add-btn').classList.toggle('hidden', !file);
     if (!can) return;
 
     var label = $('clip-range'), ready = clipIn !== null && clipOut !== null && clipOut > clipIn;
@@ -3024,6 +3092,8 @@
                              (clipOut === null ? '?' : fmt(clipOut));
     label.classList.toggle('partial', !ready);
     $('clip-make-btn').disabled = !ready;
+    $('clip-add-btn').disabled = !ready || !sessionWritable;
+    $('clip-add-btn').title = sessionWritable ? 'Add a clip from these marks (C)' : READONLY_TITLE;
     renderMarks();
   }
 
@@ -3050,6 +3120,721 @@
     clipIn = clipOut = null;
     loadYouTubeClip(source.videoId, start, end, name);
     setNotice('Clip created — ' + fmt(end - start) + ' long. Its notes are kept separately.', 10000);
+  });
+  $('clip-add-btn').addEventListener('click', addClipFromMarks);
+
+  /* ---------- clips cut from a video file ---------- */
+  /* A clip here is a named stretch of a video that is on this computer - "Amy, 12:03 to
+     12:41" - which can be saved as a file of its own to send to that person. (The clip
+     made from a YouTube video, above, is a different thing: a whole session bounded to
+     one segment, with notes of its own.)
+
+     A session's clips are a small shared record set, one file per coach and merged by id
+     (FolderStore._writeRecords). The contract that keeps it safe in a shared vault is
+     that a save sends only what changed - the clips added or edited since the last save,
+     and the ids deleted - never the list this window happens to be holding. Where a
+     clip was last saved to is not part of that: it is a fact about this computer, and
+     lives on this computer's library entry. */
+  var clips = [];                  /* this session's clips, in order of start */
+  var dirtyClips = {};             /* id -> true: added or edited since the last save */
+  var removedClips = [];           /* ids deleted since the last save */
+  var clipTab = 'notes', currentClipId = null;
+  var clipJobs = {};               /* id -> { percent } while exporting, { error } after a failure */
+  var exportingId = null, exportingAll = false;
+  var quickCut = false;
+  var dlDir = '';                  /* where downloads and clips go; empty means the app's default */
+
+  /* only a video file on this computer: a YouTube player cannot be cut, and a match of
+     several videos has no single file to cut (that is for later) */
+  function clipsAvailable(){ return !!(player && source && source.kind === 'file' && source.filePath); }
+
+  function clipsKey(){ return videoKey ? siblingKey(videoKey, 'vnotes:clips:') : null; }
+  function sortClips(){
+    clips.sort(function(a, b){ return (a.start - b.start) || (a.id < b.id ? -1 : 1); });
+  }
+  function resetClips(){
+    clips = []; dirtyClips = {}; removedClips = []; clipJobs = {};
+    currentClipId = null; exportingAll = false;
+    showTab('notes');
+    renderClips();
+  }
+
+  function loadClips(){
+    var key = clipsKey();
+    if (!key) return Promise.resolve();
+    return store.get(key).then(function(v){
+      if (key !== clipsKey()) return;                    /* another session opened meanwhile */
+      clips = (v && Array.isArray(v.clips)) ? v.clips : [];
+      sortClips();
+      renderClips();
+      renderMarks();
+    });
+  }
+
+  /* the fields a clip has, and nothing a window added to it for its own use */
+  function plainClip(c){ return { id: c.id, name: c.name, start: c.start, end: c.end, created: c.created || 0 }; }
+
+  /* Sends the changes. The pending sets are emptied before the write starts, so a second
+     change made while it is in flight is kept for the next one; if the write fails they
+     are put back. */
+  function saveClips(){
+    var key = clipsKey();
+    if (!key || !sessionWritable) return Promise.resolve(false);
+    var upserts = clips.filter(function(c){ return dirtyClips[c.id]; });
+    var gone = removedClips.slice();
+    if (!upserts.length && !gone.length) return Promise.resolve(true);
+    upserts.forEach(function(c){ delete dirtyClips[c.id]; });
+    removedClips = [];
+    return store.set(key, { clips: upserts.map(plainClip), removed: { clips: gone } }).then(function(ok){
+      if (ok !== false && ok !== undefined) return true;
+      if (key === clipsKey()){
+        upserts.forEach(function(c){ dirtyClips[c.id] = true; });
+        removedClips = gone.concat(removedClips);
+      }
+      setNotice('The clips could not be saved just now.');
+      return false;
+    });
+  }
+
+  function round3(t){ return Math.round(t * 1000) / 1000; }
+  function defaultClipName(start, end){ return 'Clip ' + fmt(start) + '–' + fmt(end); }
+  function clipById(id){
+    for (var i = 0; i < clips.length; i++) if (clips[i].id === id) return clips[i];
+    return null;
+  }
+
+  function addClipFromMarks(){
+    if (!clipsAvailable()) return;
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return; }
+    if (clipIn === null || clipOut === null || clipOut <= clipIn){
+      setNotice('Set where the clip starts and ends first (I and O).');
+      return;
+    }
+    var c = {
+      id: uid(), name: defaultClipName(clipIn, clipOut),
+      start: round3(clipIn), end: round3(clipOut), created: Date.now()
+    };
+    clips.push(c);
+    sortClips();
+    dirtyClips[c.id] = true;
+    clipIn = clipOut = null;
+    saveClips();
+    updateClipUi();
+    showTab('clips');
+    renderClips();
+    /* the name is what the person came to type: put the cursor in it, selected */
+    var input = document.querySelector('.clip-row[data-id="' + c.id + '"] .clip-name');
+    if (input){ input.focus(); input.select(); input.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /* where a clip's file was last saved, if it is still the same stretch of video */
+  function clipFileOf(c){
+    var e = videoKey ? entryFor(videoKey) : null;
+    var f = e && e.clipFiles && e.clipFiles[c.id];
+    return (f && f.path && f.start === c.start && f.end === c.end) ? f : null;
+  }
+  function clipEverExported(c){
+    var e = videoKey ? entryFor(videoKey) : null;
+    return !!(e && e.clipFiles && e.clipFiles[c.id]);
+  }
+  function rememberClipFile(key, c, path){
+    var e = entryFor(key);
+    if (!e) return;
+    if (!e.clipFiles) e.clipFiles = {};
+    e.clipFiles[c.id] = { path: path, start: c.start, end: c.end };
+    saveLibrary();
+  }
+
+  function showTab(name){
+    if (name === 'clips' && !clipsAvailable()) name = 'notes';
+    clipTab = name;
+    var clipsOn = name === 'clips';
+    $('tab-notes').classList.toggle('selected', !clipsOn);
+    $('tab-notes').setAttribute('aria-selected', clipsOn ? 'false' : 'true');
+    $('tab-clips').classList.toggle('selected', clipsOn);
+    $('tab-clips').setAttribute('aria-selected', clipsOn ? 'true' : 'false');
+    $('pane-notes').classList.toggle('hidden', clipsOn);
+    $('pane-clips').classList.toggle('hidden', !clipsOn);
+    /* these two are about the notes, and sitting over the clips they read as being about those */
+    $('export-btn').classList.toggle('hidden', clipsOn);
+    if (clipsOn) $('share-clip-btn').classList.add('hidden');
+    else $('share-clip-btn').classList.toggle('hidden', !isClip());
+  }
+  $('tab-notes').addEventListener('click', function(){ showTab('notes'); });
+  $('tab-clips').addEventListener('click', function(){ showTab('clips'); });
+
+  function playClip(c){
+    if (!player) return;
+    player.pause();
+    player.setTime(c.start);
+    seek.value = c.start;
+    updateTime();
+    overlayKey = null;
+    syncOverlay(c.start, true);
+    playTarget = c.end;                 /* the same stop the "play to next note" uses */
+    player.play();
+    setCurrentClip(c.id);
+  }
+
+  /* the clip the playhead is inside, marked in the list and on the strip */
+  function setCurrentClip(id){
+    if (id === currentClipId) return;
+    currentClipId = id;
+    var rows = $('clips-list').children;
+    for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('current', rows[i].dataset.id === id);
+    renderMarks();
+  }
+  function markClipAt(t){
+    if (!clips.length){ if (currentClipId !== null) setCurrentClip(null); return; }
+    var hit = null;
+    for (var i = 0; i < clips.length; i++){
+      if (clips[i].start <= t + 0.05 && t < clips[i].end - 0.02){ hit = clips[i].id; break; }
+    }
+    setCurrentClip(hit);
+  }
+
+  function trimClip(c, which){
+    if (!player || !sessionWritable) return;
+    var t = round3(player.getTime());
+    if (which === 'start'){
+      if (t >= c.end - 0.1){ setNotice('The start has to come before the end.'); return; }
+      c.start = t;
+    } else {
+      if (t <= c.start + 0.1){ setNotice('The end has to come after the start.'); return; }
+      c.end = t;
+    }
+    sortClips();
+    dirtyClips[c.id] = true;
+    saveClips();
+    renderClips();
+    renderMarks();
+  }
+
+  function removeClip(c){
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return; }
+    var exported = clipEverExported(c);
+    if (!confirm('Remove the clip “' + c.name + '”?' +
+                 (exported ? '\n\nThe file you saved from it is not deleted.' : ''))) return;
+    clips = clips.filter(function(x){ return x.id !== c.id; });
+    delete dirtyClips[c.id];
+    removedClips.push(c.id);
+    delete clipJobs[c.id];
+    if (currentClipId === c.id) currentClipId = null;
+    saveClips();
+    renderClips();
+    renderMarks();
+  }
+
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  var PLAY_ICON = 'M4 2.5v11l9-5.5z';
+  function svgIcon(d){
+    var s = document.createElementNS(SVG_NS, 'svg');
+    s.setAttribute('viewBox', '0 0 16 16');
+    s.setAttribute('aria-hidden', 'true');
+    var p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    s.appendChild(p);
+    return s;
+  }
+
+  function renderClips(){
+    var list = $('clips-list');
+    if (!list) return;
+    var focused = document.activeElement && document.activeElement.classList &&
+                  document.activeElement.classList.contains('clip-name')
+                    ? document.activeElement.closest('.clip-row').dataset.id : null;
+    var typed = focused ? document.activeElement.value : null;
+    list.innerHTML = '';
+
+    $('clips-heading').textContent = clips.length ? 'Clips (' + clips.length + ')' : 'Clips';
+    var pending = clips.filter(function(c){ return !clipFileOf(c); }).length;
+    var busy = !!exportingId;
+    $('clips-all-btn').textContent = busy && exportingAll ? 'Stop' : 'Export all' + (pending ? ' (' + pending + ')' : '');
+    $('clips-all-btn').disabled = !clips.length || (!busy && !pending) || (busy && !exportingAll);
+    $('clips-quick').checked = quickCut;
+
+    $('clips-hint').textContent = clips.length
+      ? (sessionWritable ? 'Name each clip for the person it is for, then export it. ' : '') +
+        'Clips are saved as ordinary video files that play on any phone.'
+      : 'Mark where a clip starts and ends with I and O while you watch, then press C to add it. ' +
+        'Give it the name of the person it is for, and export it to send them just that part.';
+
+    clips.forEach(function(c){
+      var row = el('div', 'clip-row' + (c.id === currentClipId ? ' current' : ''));
+      row.dataset.id = c.id;
+
+      var top = el('div', 'clip-top');
+      var play = el('button', 'clip-play');
+      play.type = 'button';
+      play.title = 'Play this clip';
+      play.appendChild(svgIcon(PLAY_ICON));
+      play.addEventListener('click', function(){ playClip(c); });
+
+      var name = el('input', 'clip-name');
+      name.type = 'text';
+      name.maxLength = 100;
+      name.value = (focused === c.id && typed !== null) ? typed : c.name;
+      name.setAttribute('aria-label', 'Clip name');
+      name.placeholder = defaultClipName(c.start, c.end);
+      name.disabled = !sessionWritable;
+      if (!sessionWritable) name.title = READONLY_TITLE;
+      name.addEventListener('change', function(){
+        var v = name.value.trim() || defaultClipName(c.start, c.end);
+        name.value = v;
+        if (v === c.name) return;
+        c.name = v;
+        dirtyClips[c.id] = true;
+        saveClips();
+        renderMarks();
+      });
+      name.addEventListener('keydown', function(e){
+        if (e.key === 'Enter'){ e.preventDefault(); name.blur(); }
+        if (e.key === 'Escape'){ e.stopPropagation(); name.value = c.name; name.blur(); }
+      });
+
+      var del = el('button', 'clip-del', '✕');
+      del.type = 'button';
+      del.title = sessionWritable ? 'Remove this clip' : READONLY_TITLE;
+      del.disabled = !sessionWritable;
+      del.addEventListener('click', function(){ removeClip(c); });
+      top.appendChild(play); top.appendChild(name); top.appendChild(del);
+      row.appendChild(top);
+
+      var bottom = el('div', 'clip-bottom');
+      bottom.appendChild(el('span', 'clip-range-text mono',
+        fmt(c.start) + ' – ' + fmt(c.end) + ' · ' + Math.max(1, Math.round(c.end - c.start)) + 's'));
+      [['start', 'In', 'Make the clip start at the current moment'],
+       ['end', 'Out', 'Make the clip end at the current moment']].forEach(function(t){
+        var b = el('button', 'clip-trim', t[1]);
+        b.type = 'button';
+        b.title = sessionWritable ? t[2] : READONLY_TITLE;
+        b.disabled = !sessionWritable;
+        b.addEventListener('click', function(){ trimClip(c, t[0]); });
+        bottom.appendChild(b);
+      });
+
+      var state = el('span', 'clip-state');
+      var job = clipJobs[c.id], file = clipFileOf(c);
+      if (job && typeof job.percent === 'number'){
+        state.appendChild(el('span', '', Math.round(job.percent) + '%'));
+        var stop = el('button', '', 'Cancel');
+        stop.type = 'button';
+        stop.addEventListener('click', function(){ exportingAll = false; DESKTOP.cancelClip(); });
+        state.appendChild(stop);
+      } else {
+        if (job && job.error) state.appendChild(el('span', 'error', job.error));
+        else if (file) state.appendChild(el('span', 'done', 'Saved ✓'));
+        else if (clipEverExported(c)) state.appendChild(el('span', '', 'Changed since saved'));
+        if (file){
+          var show = el('button', '', 'Show');
+          show.type = 'button';
+          show.title = 'Show the file in its folder';
+          show.addEventListener('click', function(){ DESKTOP.showInFolder(file.path); });
+          state.appendChild(show);
+        }
+        var go = el('button', file ? '' : 'primary', file ? 'Again' : (job && job.error ? 'Try again' : 'Export'));
+        go.type = 'button';
+        go.title = file ? 'Save this clip again' : 'Save this clip as a video file';
+        go.disabled = busy;
+        go.addEventListener('click', function(){ exportClipNow(c); });
+        state.appendChild(go);
+      }
+      bottom.appendChild(state);
+      row.appendChild(bottom);
+
+      if (job && typeof job.percent === 'number'){
+        var bar = el('div', 'clip-bar');
+        var fill = document.createElement('i');
+        fill.style.width = job.percent + '%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+      }
+      list.appendChild(row);
+    });
+
+    /* a rebuild must not take the cursor out of a name being typed */
+    if (focused){
+      var again = list.querySelector('.clip-row[data-id="' + focused + '"] .clip-name');
+      if (again) again.focus();
+    }
+  }
+
+  /* Progress arrives many times a second; the bar and the number are updated in place
+     rather than rebuilding the list, which would also reset anything being typed. */
+  function paintClipProgress(id){
+    var job = clipJobs[id];
+    var row = document.querySelector('.clip-row[data-id="' + id + '"]');
+    if (!job || !row || typeof job.percent !== 'number') return;
+    var fill = row.querySelector('.clip-bar i');
+    if (fill) fill.style.width = job.percent + '%';
+    var num = row.querySelector('.clip-state span');
+    if (num) num.textContent = Math.round(job.percent) + '%';
+  }
+  if (DESKTOP.onClipProgress){
+    DESKTOP.onClipProgress(function(p){
+      if (p && p.phase === 'exporting' && clipJobs[p.id]){
+        clipJobs[p.id].percent = p.percent;
+        paintClipProgress(p.id);
+      }
+    });
+  }
+
+  /* Cut one clip. Resolves true if a file was made, 'cancelled' if it was stopped. */
+  function exportClipNow(c){
+    if (exportingId) return Promise.resolve(false);
+    if (!clipsAvailable() || !source.filePath){
+      setNotice('That video has to be on this computer to cut a clip from it.');
+      return Promise.resolve(false);
+    }
+    var key = videoKey;
+    exportingId = c.id;
+    clipJobs[c.id] = { percent: 0 };
+    renderClips();
+    return Promise.resolve(DESKTOP.exportClip({
+      id: c.id, src: source.filePath, start: c.start, end: c.end, name: c.name,
+      sessionName: displayName() || source.label, rotation: rotation, quick: quickCut,
+      duration: player ? player.getDuration() : 0, srcBytes: source.fileSize || 0,
+      dir: dlDir || undefined
+    })).then(function(r){
+      exportingId = null;
+      var here = key === videoKey;
+      var outcome = false;
+      if (r && r.ok){
+        rememberClipFile(key, c, r.path);
+        if (here) delete clipJobs[c.id];
+        outcome = true;
+      } else if (r && r.error && r.error.code === 'cancelled'){
+        if (here) delete clipJobs[c.id];
+        outcome = 'cancelled';
+      } else if (here){
+        clipJobs[c.id] = { error: (r && r.error && r.error.message) || 'The clip could not be made.' };
+      }
+      if (here) renderClips();
+      return outcome;
+    }, function(){
+      exportingId = null;
+      if (key === videoKey){ clipJobs[c.id] = { error: 'The clip could not be made.' }; renderClips(); }
+      return false;
+    });
+  }
+
+  function exportAllClips(){
+    if (exportingId){ exportingAll = false; DESKTOP.cancelClip(); return; }
+    var todo = clips.filter(function(c){ return !clipFileOf(c); });
+    if (!todo.length) return;
+    var made = 0, key = videoKey;
+    exportingAll = true;
+    renderClips();
+    (function next(i){
+      if (!exportingAll || i >= todo.length || key !== videoKey){
+        exportingAll = false;
+        if (key === videoKey) renderClips();
+        if (made) setNotice('Saved ' + made + ' clip' + (made === 1 ? '' : 's') + '.', 9000);
+        return;
+      }
+      exportClipNow(todo[i]).then(function(r){
+        if (r === true) made++;
+        if (r === 'cancelled') exportingAll = false;
+        next(i + 1);
+      });
+    })(0);
+  }
+  $('clips-all-btn').addEventListener('click', exportAllClips);
+  $('clips-folder-btn').addEventListener('click', function(){ DESKTOP.openDownloadDir(dlDir || undefined); });
+  $('clips-quick').addEventListener('change', function(){
+    quickCut = this.checked;
+    savePrefs();
+  });
+
+  /* ---------- downloading a YouTube video ---------- */
+  /* The download itself is the main process's job (electron/ytdl.js): this sends it a
+     link and shows what it reports. It is for finished videos, and the person has to say
+     they may save the one in front of them, once. What comes back is a file like any
+     other, so it opens as an ordinary session - with a frame to draw on, offline, and
+     clips - and keeps a note of where it came from. */
+  var dl = null;                      /* the download in front of the person, or null */
+  var downloadAck = false;
+  var DL_HEIGHTS = [1080, 720, 480];
+
+  function fmtBytes(n){
+    if (!isFinite(n) || n <= 0) return '';
+    return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+  }
+  function fmtLeft(sec){
+    if (!isFinite(sec) || sec < 0) return '';
+    if (sec < 90) return Math.round(sec) + ' s';
+    return Math.round(sec / 60) + ' min';
+  }
+
+  /* the folder shown in the download window and in Preferences */
+  function refreshDownloadDir(){
+    return Promise.resolve(DESKTOP.downloadDir ? DESKTOP.downloadDir() : '').then(function(def){
+      var shown = dlDir || def || '';
+      $('dl-dest').textContent = shown;
+      $('dl-dest').title = shown;
+      $('dl-dir-text').textContent = shown || '—';
+      $('dl-dir-text').title = shown;
+      return shown;
+    });
+  }
+  function chooseDownloadDir(){
+    return Promise.resolve(DESKTOP.chooseDownloadDir(dlDir || undefined)).then(function(p){
+      if (!p) return;
+      dlDir = p;
+      savePrefs();
+      refreshDownloadDir();
+    });
+  }
+  $('dl-dest-change').addEventListener('click', chooseDownloadDir);
+  $('dl-dir-change').addEventListener('click', chooseDownloadDir);
+  $('dl-dir-open').addEventListener('click', function(){ DESKTOP.openDownloadDir(dlDir || undefined); });
+
+  function showDlError(err){
+    var e = err || {};
+    $('dl-error').textContent = e.message || 'Something went wrong.';
+    /* the failures a newer downloader can fix */
+    $('dl-update').classList.toggle('hidden', ['bot', 'extractor', 'failed'].indexOf(e.code) < 0);
+  }
+
+  /* what the video offers, as the choices of quality that are actually different */
+  function fillQualities(info){
+    var sel = $('dl-quality');
+    sel.innerHTML = '';
+    var have = info.heights || [], seen = {};
+    DL_HEIGHTS.forEach(function(ceiling){
+      var chosen = 0;
+      have.forEach(function(h){ if (h <= ceiling && h > chosen) chosen = h; });
+      var tag = have.length ? (chosen || ceiling) : ceiling;
+      if (seen[tag]) return;                         /* the same picture under two names */
+      seen[tag] = true;
+      var size = fmtBytes(info.bytes && info.bytes[ceiling]);
+      var o = document.createElement('option');
+      o.value = ceiling;
+      o.textContent = tag + 'p' + (size ? ' · about ' + size : '') + (ceiling === 1080 ? ' · best' : '');
+      sel.appendChild(o);
+    });
+  }
+
+  function openDownload(videoId, fromKey){
+    var mine = dl = {
+      videoId: videoId, link: 'https://www.youtube.com/watch?v=' + videoId,
+      info: null, fromKey: fromKey || null, running: false
+    };
+    ['dl-card', 'dl-options', 'dl-progress'].forEach(function(id){ $(id).classList.add('hidden'); });
+    $('dl-error').textContent = '';
+    $('dl-update').classList.add('hidden');
+    $('dl-lookup').textContent = 'Looking up the video…';
+    $('dl-start').disabled = true;
+    $('dl-start').textContent = 'Download';
+    $('dl-cancel').textContent = 'Cancel';
+    $('download-modal').classList.add('open');
+    refreshDownloadDir();
+
+    Promise.resolve(DESKTOP.probeVideo(mine.link)).then(function(r){
+      if (dl !== mine) return;                       /* closed while it was looking */
+      $('dl-lookup').textContent = '';
+      if (!r || !r.ok){ showDlError(r && r.error); return; }
+
+      var info = mine.info = r.info;
+      var thumb = /^https:\/\//.test(info.thumbnail || '') ? info.thumbnail : '';
+      $('dl-thumb').src = thumb;
+      $('dl-thumb').classList.toggle('hidden', !thumb);
+      $('dl-title').textContent = info.title || mine.videoId;
+      $('dl-sub').textContent = [info.channel, info.duration ? fmt(info.duration) : ''].filter(Boolean).join(' · ');
+      fillQualities(info);
+      $('dl-ack').checked = downloadAck;
+      $('dl-ack-row').classList.toggle('hidden', downloadAck);
+      $('dl-card').classList.remove('hidden');
+      $('dl-options').classList.remove('hidden');
+      $('dl-start').disabled = false;
+      $('dl-start').focus();
+    }, function(){
+      if (dl === mine){ $('dl-lookup').textContent = ''; showDlError({ message: 'The video could not be looked up.' }); }
+    });
+  }
+
+  function closeDownload(){
+    if (dl && dl.running) return;                    /* only the Cancel button stops a download */
+    $('download-modal').classList.remove('open');
+    dl = null;
+  }
+  $('dl-cancel').addEventListener('click', function(){
+    if (dl && dl.running){ DESKTOP.cancelDownload(); return; }
+    closeDownload();
+  });
+  wireModal($('download-modal'), closeDownload);
+
+  $('dl-start').addEventListener('click', function(){
+    var mine = dl;
+    if (!mine || !mine.info || mine.running) return;
+    if (!downloadAck){
+      if (!$('dl-ack').checked){
+        $('dl-error').textContent = 'Tick the box to say you may save this video.';
+        $('dl-ack').focus();
+        return;
+      }
+      downloadAck = true;
+      savePrefs();
+    }
+    var height = parseInt($('dl-quality').value, 10) || 1080;
+    mine.running = true;
+    $('dl-error').textContent = '';
+    $('dl-update').classList.add('hidden');
+    $('dl-options').classList.add('hidden');
+    $('dl-progress').classList.remove('hidden');
+    $('dl-progress').querySelector('.dl-bar').classList.add('busy');
+    $('dl-bar-fill').style.width = '';
+    $('dl-progress-text').textContent = 'Starting…';
+    $('dl-start').disabled = true;
+    $('dl-cancel').textContent = 'Cancel download';
+
+    Promise.resolve(DESKTOP.downloadVideo(mine.link, {
+      dir: dlDir || undefined, height: height,
+      expectedBytes: (mine.info.bytes && mine.info.bytes[height]) || 0
+    })).then(function(r){
+      if (dl !== mine) return;
+      mine.running = false;
+      if (r && r.ok && r.file){ finishDownload(mine, r.file); return; }
+
+      /* back to the choices, with what went wrong */
+      $('dl-progress').classList.add('hidden');
+      $('dl-options').classList.remove('hidden');
+      $('dl-start').disabled = false;
+      $('dl-cancel').textContent = 'Cancel';
+      if (r && r.error && r.error.code === 'cancelled') $('dl-error').textContent = '';
+      else showDlError(r && r.error);
+    }, function(){
+      if (dl !== mine) return;
+      mine.running = false;
+      $('dl-progress').classList.add('hidden');
+      $('dl-options').classList.remove('hidden');
+      $('dl-start').disabled = false;
+      $('dl-cancel').textContent = 'Cancel';
+      showDlError({ message: 'The download failed.' });
+    });
+  });
+
+  if (DESKTOP.onDownloadProgress){
+    DESKTOP.onDownloadProgress(function(p){
+      if (!dl || !dl.running || !p || p.id !== dl.videoId) return;
+      var box = $('dl-progress').querySelector('.dl-bar');
+      var known = p.phase === 'downloading' && typeof p.percent === 'number';
+      box.classList.toggle('busy', !known);
+      if (known) $('dl-bar-fill').style.width = p.percent + '%';
+      var what = p.phase === 'merging' ? 'Joining the picture and the sound…'
+               : p.phase === 'done' ? 'Done'
+               : p.phase === 'starting' ? 'Starting…'
+               : (p.stream >= 2 ? 'Downloading the sound' : 'Downloading the video');
+      var bits = [what];
+      if (known) bits[0] += ' · ' + Math.round(p.percent) + '%';
+      if (p.speed > 0) bits.push(fmtBytes(p.speed) + '/s');
+      if (p.eta > 0 && known) bits.push(fmtLeft(p.eta) + ' left');
+      $('dl-progress-text').textContent = bits.join(' · ');
+    });
+  }
+
+  $('dl-update').addEventListener('click', function(){
+    var mine = dl;
+    if (!mine || mine.running) return;
+    var btn = $('dl-update');
+    btn.disabled = true;
+    $('dl-error').textContent = 'Updating the downloader…';
+    Promise.resolve(DESKTOP.toolsUpdate()).then(function(r){
+      btn.disabled = false;
+      if (dl !== mine) return;
+      if (r && r.ok){ openDownload(mine.videoId, mine.fromKey); return; }   /* look again with the new one */
+      $('dl-error').textContent = (r && r.message) || 'The update did not work.';
+    });
+  });
+
+  /* The file is on disk: open it as a session of its own. It lands in the vault of the
+     YouTube session it came from, named for the video, and remembers where it is from. */
+  function finishDownload(d, file){
+    closeDownloadNow();
+    pendingClipName = (d.info.title || '').slice(0, 80) || null;
+    loadFilePath(file, null, {
+      vault: d.fromKey ? vaultOf(d.fromKey) : undefined,
+      downloadedFrom: { videoId: d.videoId, url: d.link, title: d.info.title || '', at: Date.now() }
+    });
+    setNotice('Downloaded “' + (d.info.title || file.name) + '”. You can cut clips from it now.', 12000);
+    if (d.fromKey) offerNotesAcross(d.fromKey);
+  }
+  function closeDownloadNow(){
+    $('download-modal').classList.remove('open');
+    dl = null;
+  }
+
+  /* The notes made on the YouTube version line up with the downloaded one - it is the
+     same recording - so offer to bring them over. Only ever adds, and the originals stay. */
+  function offerNotesAcross(fromKey){
+    var toKey = videoKey;
+    store.get(fromKey).then(function(list){
+      if (!isNoteList(list) || !list.length) return;
+      var n = list.length;
+      if (!confirm('The YouTube version of this video has ' + n + ' note' + (n === 1 ? '' : 's') +
+                   '.\n\nCopy ' + (n === 1 ? 'it' : 'them') + ' across, so ' +
+                   (n === 1 ? 'it appears' : 'they appear') + ' on the downloaded video too?\n\n' +
+                   'The originals stay where they are.')) return;
+      return store.get(toKey).then(function(existing){
+        var res = mergeNoteLists(existing, list);
+        if (!res.addedNotes && !res.addedComments) return;
+        return store.set(toKey, res.notes).then(function(){
+          if (videoKey === toKey){
+            notes = res.notes;
+            overlayKey = null;
+            renderNotes(); renderMarks(); touchLibrary();
+          }
+          setNotice('Copied ' + res.addedNotes + ' note' + (res.addedNotes === 1 ? '' : 's') + ' across.', 9000);
+        });
+      });
+    });
+  }
+
+  $('segment-download-btn').addEventListener('click', function(){
+    var link = parseYouTube($('segment-url').value);
+    if (!link){
+      segmentError('Paste the link of the YouTube video to download first.', 'segment-url');
+      return;
+    }
+    /* if this video already has a session here, its notes can follow it */
+    var known = null;
+    for (var i = 0; i < library.length; i++){
+      if (innerOf(library[i].key) === 'vnotes:yt:' + link.videoId){ known = library[i]; break; }
+    }
+    closeNewSession();
+    openDownload(link.videoId, known ? known.key : null);
+  });
+  $('clip-download-btn').addEventListener('click', function(){
+    if (source && source.videoId) openDownload(source.videoId, videoKey);
+  });
+
+  /* ---------- the video tools, in Preferences ---------- */
+  function refreshTools(){
+    refreshDownloadDir();
+    var line = $('tools-line');
+    if (!DESKTOP.toolsStatus){ line.textContent = 'not available'; return Promise.resolve(); }
+    line.textContent = 'checking…';
+    return Promise.resolve(DESKTOP.toolsStatus()).then(function(s){
+      if (!s){ line.textContent = 'not available'; return; }
+      var y = s.ytdlp && s.ytdlp.version ? 'downloader ' + s.ytdlp.version + (s.ytdlp.updated ? ' (updated)' : '') : 'downloader missing';
+      var f = s.ffmpeg && s.ffmpeg.version ? 'cutter ' + s.ffmpeg.version : 'cutter missing';
+      line.textContent = y + ' · ' + f;
+    });
+  }
+  $('tools-update').addEventListener('click', function(){
+    var btn = $('tools-update');
+    btn.disabled = true;
+    $('tools-line').textContent = 'updating…';
+    Promise.resolve(DESKTOP.toolsUpdate()).then(function(r){
+      btn.disabled = false;
+      $('tools-hint').textContent = (r && r.message) || 'The update did not work.';
+      return refreshTools();
+    });
   });
 
   /* ---------- sharing a clip ---------- */
@@ -3486,6 +4271,7 @@
   }
 
   var SUMMARY_PREFIX = 'vnotes:summary:';
+  var CLIPS_PREFIX = 'vnotes:clips:';
 
   /* A backup keeps each key's vault, and records what the vaults were called, because
      two vaults can hold the same video and flattening them would quietly drop one.
@@ -3517,11 +4303,18 @@
       return Promise.all(wanted.map(function(k){
         return store.get(k).then(function(v){ return { key: k, value: v }; });
       })).then(function(rows){
-        var videos = {}, summaries = {}, total = 0, notesWith = 0;
+        var videos = {}, summaries = {}, clipSets = {}, total = 0, notesWith = 0, clipTotal = 0;
         rows.forEach(function(r){
           if (innerOf(r.key).indexOf(SUMMARY_PREFIX) === 0){
             if (r.value && typeof r.value.text === 'string' && r.value.text.trim()){
               summaries[backupVaultKey(r.key)] = r.value;
+            }
+            return;
+          }
+          if (innerOf(r.key).indexOf(CLIPS_PREFIX) === 0){
+            if (r.value && Array.isArray(r.value.clips) && r.value.clips.length){
+              clipSets[backupVaultKey(r.key)] = r.value.clips.map(plainClip);
+              clipTotal += r.value.clips.length;
             }
             return;
           }
@@ -3530,14 +4323,14 @@
           }
         });
         var sCount = Object.keys(summaries).length;
-        if (!total && !sCount){ setNotice('There is nothing to back up yet.'); return; }
+        if (!total && !sCount && !clipTotal){ setNotice('There is nothing to back up yet.'); return; }
         var vaultNames = {};
         vaults.forEach(function(v){ vaultNames[v.id] = v.name; });
         var payload = {
           format: 'video-notes-backup', version: 1,
           saved: new Date().toISOString(),
           vaults: vaultNames,
-          library: library, videos: videos, summaries: summaries
+          library: library, videos: videos, summaries: summaries, clips: clipSets
         };
         var stamp = new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
         downloadBlob(new Blob([JSON.stringify(payload)], { type:'application/json' }),
@@ -3546,6 +4339,7 @@
         if (total) bits.push(total + ' note' + (total === 1 ? '' : 's') +
                              ' across ' + notesWith + ' video' + (notesWith === 1 ? '' : 's'));
         if (sCount) bits.push(sCount + ' summar' + (sCount === 1 ? 'y' : 'ies'));
+        if (clipTotal) bits.push(clipTotal + ' clip' + (clipTotal === 1 ? '' : 's'));
         setNotice('Backed up ' + bits.join(' and ') + '.');
       });
     });
@@ -3591,9 +4385,32 @@
     return Promise.all(jobs).then(function(){ return { added: added, kept: kept }; });
   }
 
+  /* Clips a backup has that this vault does not, by id. Only ever adds: one that is
+     already here is left exactly as it is, whatever the backup says about it. */
+  function restoreClipSets(map, data){
+    if (!map) return Promise.resolve(0);
+    var added = 0;
+    var jobs = Object.keys(map).map(function(payloadKey){
+      var incoming = map[payloadKey];
+      if (!Array.isArray(incoming) || !incoming.length) return Promise.resolve();
+      var k = restoreVaultKey(payloadKey, data);
+      return store.get(k).then(function(existing){
+        var have = {};
+        ((existing && existing.clips) || []).forEach(function(c){ have[c.id] = true; });
+        var fresh = incoming.filter(function(c){
+          return c && c.id && typeof c.start === 'number' && typeof c.end === 'number' && !have[c.id];
+        }).map(plainClip);
+        if (!fresh.length) return;
+        added += fresh.length;
+        return store.set(k, { clips: fresh });
+      });
+    });
+    return Promise.all(jobs).then(function(){ return added; });
+  }
+
   function restoreBackup(data){
     var keys = Object.keys(data.videos || {});
-    var added = 0, touched = 0, summaryAdded = 0, summaryKept = 0, commentsAdded = 0;
+    var added = 0, touched = 0, summaryAdded = 0, summaryKept = 0, commentsAdded = 0, clipsAdded = 0;
 
     var work = keys.map(function(payloadKey){
       var incoming = data.videos[payloadKey];
@@ -3613,11 +4430,15 @@
       return restoreSummaries(data.summaries, data);
     }).then(function(res){
       summaryAdded = res.added; summaryKept = res.kept;
+      return restoreClipSets(data.clips, data);
+    }).then(function(n){
+      clipsAdded = n;
       return mergeLibrary(data.library);
     }).then(function(){
       /* Reload whatever is open so restored notes show up immediately. */
       if (videoKey){
         loadSummary();
+        loadClips();
         return store.get(videoKey).then(function(saved){
           notes = Array.isArray(saved) ? saved : notes;
           overlayKey = null;
@@ -3634,6 +4455,8 @@
                                    ' on notes you already had');
       if (summaryAdded) bits.push((bits.length ? 'and ' : 'Restored ') + summaryAdded +
                                   ' summar' + (summaryAdded === 1 ? 'y' : 'ies'));
+      if (clipsAdded) bits.push((bits.length ? 'and ' : 'Restored ') + clipsAdded +
+                                ' clip' + (clipsAdded === 1 ? '' : 's'));
       var msg = bits.length ? bits.join(' ') + '. Nothing was removed.'
                             : 'Everything in that backup was already here — nothing to add.';
       if (summaryKept) msg += ' ' + summaryKept + ' summar' + (summaryKept === 1 ? 'y was' : 'ies were') +

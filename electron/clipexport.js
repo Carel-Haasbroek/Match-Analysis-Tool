@@ -183,7 +183,7 @@ function createExporter(opts){
       onProgress({ id: o.id, phase: 'exporting', percent });
     };
 
-    const r = await launch({ exe: ff.exe, args: ff.args, env: {} }, args, {
+    const r = await launch({ exe: ff.exe, args: ff.args, env: ff.env }, args, {
       cwd: outDir,
       onStart(h){ active = h; send(0, true); },
       onLine(line){

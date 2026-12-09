@@ -166,6 +166,22 @@ async function tools(){
   const rt = toolsWith({ jsRuntime: { kind: 'electron-node' } }).runtime();
   ok('Electron can be the JS engine', rt.args[0] === '--js-runtimes' && rt.args[1] === 'node:' + process.execPath && rt.env.ELECTRON_RUN_AS_NODE === '1');
   eq('and with nothing configured there are no extra arguments', toolsWith({}).runtime().args.length, 0);
+
+  /* the engine that ships: a small program found with the others, named by full path, and
+     the only one yt-dlp may use */
+  const engineDir = path.join(SANDBOX, 'ud-engine');
+  fs.mkdirSync(path.join(engineDir, 'tools'), { recursive: true });
+  const qjs = path.join(engineDir, 'tools', process.platform === 'win32' ? 'qjs.exe' : 'qjs');
+  const bundledCfg = { jsRuntime: { kind: 'bundled', name: 'quickjs', file: 'qjs.exe' } };
+  const noEngine = new Tools({ userData: engineDir, packaged: true, config: bundledCfg }).runtime();
+  eq('with the engine missing, yt-dlp is given nothing to go on', noEngine.args.length, 0);
+  fs.writeFileSync(qjs, 'x');
+  const withEngine = new Tools({ userData: engineDir, packaged: true, config: bundledCfg }).runtime();
+  eq('with it there, yt-dlp is told to use it by its full path',
+     withEngine.args.join(' '), '--no-js-runtimes --js-runtimes quickjs:' + qjs);
+  ok('and to use no other, so a Deno on this PC\'s PATH is never chosen',
+     withEngine.args[0] === '--no-js-runtimes' && withEngine.args.indexOf('--js-runtimes') === 1);
+  eq('nothing is added to its environment', Object.keys(withEngine.env).length, 0);
   eq('the fake reports a version', await toolsWith({}).version('yt-dlp'), '2099.01.01');
 
   console.log('\nkeeping the downloader up to date');
