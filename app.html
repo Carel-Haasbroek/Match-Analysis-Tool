@@ -149,21 +149,6 @@
         <div class="mark-strip" id="mark-strip"></div>
       </div>
 
-      <div class="controls-bar">
-        <div class="clip-control hidden" id="clip-control">
-          <span class="label">Clip</span>
-          <button type="button" id="clip-in-btn" title="Set the clip's start at the current moment (I)">Set in</button>
-          <button type="button" id="clip-out-btn" title="Set the clip's end at the current moment (O)">Set out</button>
-          <span class="clip-range mono" id="clip-range">&mdash;</span>
-          <button type="button" id="clip-make-btn" disabled title="Create a clip session from these marks">Make clip</button>
-          <button type="button" id="clip-add-btn" class="hidden" disabled title="Add a clip from these marks (C)">Add clip</button>
-          <button type="button" id="clip-reset-btn" title="Clear the marks">&#10005;</button>
-          <button type="button" id="clip-download-btn" class="hidden"
-                  title="Save this video on this computer, so you can cut clips from it">Download video&hellip;</button>
-        </div>
-        <span class="grow"></span>
-      </div>
-
       <div class="draw-toolbar" id="draw-toolbar">
         <div class="draw-row">
           <span class="label">Tool</span>
@@ -214,7 +199,7 @@
           </button>
           <button type="button" class="panel-tab hidden" id="tab-clips" role="tab"
                   aria-selected="false" aria-controls="pane-clips"
-                  title="Cut parts of this video into clips you can send to people">
+                  title="Cut parts of this video into clips, edit them, and send them to people">
             <span id="clips-heading">Clips</span>
           </button>
         </div>
@@ -229,8 +214,25 @@
       </div>
 
       <div class="pane hidden" id="pane-clips" role="tabpanel">
-        <div class="clips-bar">
-          <label class="seg-check" title="Copies the picture instead of re-encoding it: instant, but a clip can start a few seconds early, and it cannot be turned round">
+        <div class="clip-control hidden" id="clip-control">
+          <div class="clip-marks">
+            <button type="button" id="clip-in-btn" title="Set the clip's start at the current moment (I)">Set in</button>
+            <button type="button" id="clip-out-btn" title="Set the clip's end at the current moment (O)">Set out</button>
+            <span class="clip-range mono" id="clip-range">&mdash;</span>
+            <button type="button" id="clip-reset-btn" title="Clear the marks" aria-label="Clear the marks">&#10005;</button>
+          </div>
+          <button type="button" id="clip-make-btn" class="primary" disabled title="Create a clip session from these marks">Make clip</button>
+          <button type="button" id="clip-add-btn" class="primary hidden" disabled title="Add a clip from these marks (C)">Add clip</button>
+        </div>
+        <div class="clips-yt hidden" id="clips-yt">
+          <p>To cut this into clips you can send &mdash; and to crop, mirror, flip, turn or slow them
+            down &mdash; the video has to be saved on this computer first. It then opens as an ordinary
+            video file, and you can bring your notes across.</p>
+          <button type="button" id="clip-download-btn"
+                  title="Save this video on this computer, so you can cut clips from it">Download video&hellip;</button>
+        </div>
+        <div class="clips-bar" id="clips-bar">
+          <label class="seg-check" title="Copies the picture instead of re-encoding it: instant, but a clip can start a few seconds early, and it cannot be edited or turned round">
             <input type="checkbox" id="clips-quick">
             <span>Quick cut</span>
           </label>
@@ -510,9 +512,9 @@
       <h3>Downloading a YouTube video</h3>
       <p>A video on YouTube can be saved on this computer, which is what lets you cut it into
         clips. In <strong>+ New session</strong> paste the link and click
-        <strong>Download&hellip;</strong>, or open the video and click <strong>Download
-        video&hellip;</strong> beside the clip controls. Pick a quality, and it downloads into
-        the folder under <strong>Preferences &rarr; Downloads and clips</strong>.</p>
+        <strong>Download&hellip;</strong>, or open the video, go to its <strong>Clips</strong>
+        tab and click <strong>Download video&hellip;</strong>. Pick a quality, and it downloads
+        into the folder under <strong>Preferences &rarr; Downloads and clips</strong>.</p>
       <p>It has to be a <em>finished</em> video: a stream that is still live, or has not
         started, cannot be downloaded &mdash; come back once it has ended. When it is done it
         opens as a session of its own, as an ordinary file, and if the YouTube version had
@@ -522,20 +524,34 @@
         probably changed something; <strong>Update downloader</strong> in Preferences gets the
         newest version.</p>
 
-      <h3>Cutting clips to share</h3>
-      <p>On a video file, mark where a clip starts and ends &mdash; <kbd>I</kbd> and
-        <kbd>O</kbd>, or <strong>Set in</strong> and <strong>Set out</strong> &mdash; then
-        press <kbd>C</kbd> or <strong>Add clip</strong>. It appears in the <strong>Clips</strong>
-        tab with the cursor in its name: type the name of the person it is for. A thin bar on
-        the timeline shows where each clip sits.</p>
-      <p><strong>Export</strong> saves the clip as an ordinary video file, just the picture and
-        sound, in a folder named for the session under your downloads folder. It is
-        re-encoded so it starts exactly where you marked it and plays on any phone.
-        <strong>Export all</strong> does the lot, and a clip you have already saved is not
-        saved twice. <strong>Quick cut</strong> copies instead of re-encoding: instant, but a
-        clip can start a few seconds early, and it cannot turn a rotated picture round.
-        <strong>In</strong> and <strong>Out</strong> on a clip move its start or end to
-        wherever the video is now. Removing a clip never deletes a file you saved from it.</p>
+      <h3>Clips: cutting and editing</h3>
+      <p>The <strong>Clips</strong> tab, beside Notes, is where everything for cutting and
+        editing a video is. On a video file, mark where a clip starts and ends &mdash;
+        <kbd>I</kbd> and <kbd>O</kbd>, or <strong>Set in</strong> and <strong>Set out</strong>
+        &mdash; then press <kbd>C</kbd> or <strong>Add clip</strong>. It appears in the list with
+        the cursor in its name: type the name of the person it is for. A thin bar on the timeline
+        shows where each clip sits.</p>
+      <p><strong>Edit</strong> on a clip opens an editor with a preview of the clip as it will be
+        saved. <strong>Turn</strong> left or right, <strong>Mirror</strong> (swaps left and right)
+        and <strong>Flip</strong> (swaps top and bottom) do what they say. <strong>Crop</strong>
+        puts a box on the picture: drag it to move it, drag a corner to resize it, or pick a
+        shape to hold it to &mdash; 16:9, 4:3, 1:1 (square), 4:5, or 9:16 for a phone held
+        upright. <strong>Speed</strong> gives slow motion (or faster), and <strong>Remove the
+        sound</strong> makes the clip silent. All of it is kept on the clip, never on your
+        video, and <strong>Reset</strong> takes it back.
+        Speed and sound are in the saved file rather than in the preview.</p>
+      <p><strong>Export</strong> saves the clip as an ordinary video file, in a folder named for
+        the session under your downloads folder. It is re-encoded so it starts exactly where
+        you marked it, shows your edits, and plays on any phone. <strong>Export all</strong>
+        does the lot, and a clip you have already saved is not saved twice &mdash; change it and
+        it says so. <strong>Quick cut</strong> copies instead of re-encoding: instant, but a
+        clip can start a few seconds early, and a copy cannot carry edits, so a clip you have
+        edited is always saved the full way. <strong>In</strong> and <strong>Out</strong> on a
+        clip move its start or end to wherever the video is now. Removing a clip never deletes
+        a file you saved from it.</p>
+      <p>A YouTube video has the same tab. There, <strong>Make clip</strong> opens the marked
+        part as a session of its own, and <strong>Download video&hellip;</strong> saves the
+        video so that you can cut clips from it and edit them.</p>
 
       <h3>Keyboard</h3>
       <table class="help-keys">
@@ -544,7 +560,7 @@
         <tr><td><kbd>N</kbd></td><td>play on and stop at the next marked moment</td></tr>
         <tr><td><kbd>M</kbd></td><td>mute</td></tr>
         <tr><td><kbd>R</kbd></td><td>rotate the video, for footage shot sideways</td></tr>
-        <tr><td><kbd>I</kbd> <kbd>O</kbd></td><td>mark where a clip starts / ends</td></tr>
+        <tr><td><kbd>I</kbd> <kbd>O</kbd></td><td>mark where a clip starts / ends (from either tab)</td></tr>
         <tr><td><kbd>C</kbd></td><td>add the clip you have marked</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>undo the last shape while drawing</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>clear the drawing on screen, or close what is open</td></tr>
@@ -620,7 +636,8 @@
         ever adds, so restoring an old backup cannot cost you newer work. That is also how
         you hand a whole set of notes to somebody who is not sharing a vault.</p>
       <p><strong>Open shared clip</strong> loads a clip file somebody sent you, and
-        <strong>Make clip</strong> under the video creates one from an in and an out mark.</p>
+        <strong>Make clip</strong> in the Clips tab of a YouTube video creates one from an in
+        and an out mark.</p>
     </div>
   </div>
 </div>
@@ -673,6 +690,7 @@
   </div>
 </div>
 
+<script src="clipedit.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

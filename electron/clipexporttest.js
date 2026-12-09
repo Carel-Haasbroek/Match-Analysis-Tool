@@ -75,6 +75,7 @@ function commandLines(){
   ok('and the seek comes before the input, which is the fast way', a.indexOf('-ss') < a.indexOf('-i'));
   eq('the source is passed whole, spaces and brackets included', a[a.indexOf('-i') + 1], base.src);
   eq('-t is how long to keep, not where to stop', a[a.indexOf('-t') + 1], '29.500');
+  ok('and it comes before the input too, so it counts the source\'s seconds', a.indexOf('-t') < a.indexOf('-i'));
   eq('the output is last', a[a.length - 1], base.out);
   eq('as an mp4, whatever the temporary name ends in', a[a.indexOf('-f') + 1], 'mp4');
   ok('it will overwrite only its own temporary file', a.indexOf('-y') >= 0);
@@ -102,6 +103,82 @@ function commandLines(){
   ok('a turned picture is turned in the clip', /^transpose=1,scale=/.test(a[a.indexOf('-vf') + 1]));
   a = cx.buildClipArgs(Object.assign({}, base, { rotation: 90, quick: true }));
   ok('and a quick cut cannot turn it, so it is encoded after all', a.indexOf('libx264') >= 0 && a.indexOf('copy') < 0);
+}
+
+/* the command line for a clip that has had things done to it */
+function edits(){
+  console.log('\nwhat an edit puts on the command line');
+  const base = { src: 'C:\\Videos\\stream.mp4', start: 10, end: 14, out: 'C:\\Out\\Amy.mp4.part' };
+  const make = (extra) => cx.buildClipArgs(Object.assign({}, base, extra));
+  const vf = (a) => a[a.indexOf('-vf') + 1];
+  const EVEN = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+  const has = (a, x) => a.indexOf(x) >= 0;
+
+  eq('mirrored', vf(make({ edit: { mirror: true } })), 'hflip,' + EVEN);
+  eq('flipped is a vertical flip and nothing more', vf(make({ edit: { turn: 180, mirror: true } })), 'vflip,' + EVEN);
+  eq('turned right', vf(make({ edit: { turn: 90 } })), 'transpose=1,' + EVEN);
+  eq('turned left', vf(make({ edit: { turn: 270 } })), 'transpose=2,' + EVEN);
+  eq('turned half way', vf(make({ edit: { turn: 180 } })), 'hflip,vflip,' + EVEN);
+  eq('mirrored after a quarter turn', vf(make({ edit: { turn: 90, mirror: true } })), 'transpose=1,hflip,' + EVEN);
+  eq('and after the other quarter', vf(make({ edit: { turn: 270, mirror: true } })), 'transpose=2,hflip,' + EVEN);
+  eq('the session\'s turn and the clip\'s add up', vf(make({ rotation: 90, edit: { turn: 90 } })), 'hflip,vflip,' + EVEN);
+  eq('all the way round is none', vf(make({ rotation: 270, edit: { turn: 90 } })), EVEN);
+  eq('the session\'s turn alone is as before', vf(make({ rotation: 90 })), 'transpose=1,' + EVEN);
+  eq('a clip with no edit is as before', vf(make({})), EVEN);
+  eq('and so is one whose edit changes nothing', vf(make({ edit: { turn: 0, speed: 1, mirror: false } })), EVEN);
+
+  eq('a crop is given as fractions of the picture it is cut from',
+     vf(make({ edit: { crop: { x: 0.25, y: 0.1, w: 0.5, h: 0.8 } } })),
+     'crop=w=trunc(iw*0.5/2)*2:h=trunc(ih*0.8/2)*2:x=trunc(iw*0.25/2)*2:y=trunc(ih*0.1/2)*2,' + EVEN);
+  eq('after any turning and mirroring, because that is where it was drawn',
+     vf(make({ edit: { turn: 90, mirror: true, crop: { x: 0, y: 0, w: 1, h: 0.5 } } })),
+     'transpose=1,hflip,crop=w=trunc(iw*1/2)*2:h=trunc(ih*0.5/2)*2:x=trunc(iw*0/2)*2:y=trunc(ih*0/2)*2,' + EVEN);
+  ok('a small fraction is never written with an exponent', !/e-/.test(vf(make({ edit: { crop: { x: 0.0001, y: 0.0001, w: 0.0501, h: 0.0501 } } }))));
+  eq('and keeps its four places', cx.cropFilter({ x: 0.1235, y: 0, w: 0.3333, h: 0.5 }),
+     'crop=w=trunc(iw*0.3333/2)*2:h=trunc(ih*0.5/2)*2:x=trunc(iw*0.1235/2)*2:y=trunc(ih*0/2)*2');
+
+  let a = make({ edit: { speed: 0.5 } });
+  eq('slow motion stretches the picture', vf(a), EVEN + ',setpts=PTS/0.5');
+  eq('and the sound with it', a[a.indexOf('-af') + 1], 'atempo=0.5');
+  eq('a quarter speed is two halves of the sound', make({ edit: { speed: 0.25 } })[make({ edit: { speed: 0.25 } }).indexOf('-af') + 1], 'atempo=0.5,atempo=0.5');
+  eq('twice as fast', vf(make({ edit: { speed: 2 } })), EVEN + ',setpts=PTS/2');
+  eq('and its sound', make({ edit: { speed: 2 } })[make({ edit: { speed: 2 } }).indexOf('-af') + 1], 'atempo=2');
+  eq('one and a half', make({ edit: { speed: 1.5 } })[make({ edit: { speed: 1.5 } }).indexOf('-af') + 1], 'atempo=1.5');
+  eq('three quarters', make({ edit: { speed: 0.75 } })[make({ edit: { speed: 0.75 } }).indexOf('-af') + 1], 'atempo=0.75');
+  eq('four times is two doubles', cx.tempoFilters(4).join(','), 'atempo=2,atempo=2');
+  eq('a speed between steps is a half and the rest', cx.tempoFilters(0.3).join(','), 'atempo=0.5,atempo=0.6');
+  eq('as filmed is nothing at all', cx.tempoFilters(1).length, 0);
+  eq('and so is nonsense', cx.tempoFilters('fast').length + cx.tempoFilters(-2).length + cx.tempoFilters(0).length, 0);
+  ok('as filmed adds no sound filter', !has(make({}), '-af') && !has(make({ edit: { mirror: true } }), '-af'));
+  eq('the length asked for is still the source\'s, however slow', a[a.indexOf('-t') + 1], '4.000');
+
+  a = make({ edit: { mute: true } });
+  ok('muting takes no sound at all', !has(a, '0:a:0?') && !has(a, '-c:a') && !has(a, '-af'), JSON.stringify(a));
+  ok('but still has the picture', has(a, '0:v:0') && has(a, 'libx264'));
+  a = make({ edit: { mute: true, speed: 0.5 } });
+  ok('and a muted slow clip has no sound filter either', !has(a, '-af') && vf(a).indexOf('setpts=PTS/0.5') > 0);
+  ok('with sound, the first audio track is taken if there is one', has(make({ edit: { mirror: true } }), '0:a:0?') && has(make({ edit: { mirror: true } }), 'aac'));
+
+  a = make({ quick: true, edit: { mirror: true } });
+  ok('a quick cut cannot mirror, so it is encoded after all', has(a, 'libx264') && !has(a, 'copy'));
+  a = make({ quick: true, edit: { mute: true } });
+  ok('nor drop the sound without re-encoding the rest', has(a, 'libx264') && !has(a, 'copy'));
+  a = make({ quick: true, edit: { speed: 0.5 } });
+  ok('nor change the speed', has(a, 'libx264') && !has(a, 'copy'));
+  a = make({ quick: true, edit: { crop: { x: 0, y: 0, w: 0.5, h: 0.5 } } });
+  ok('nor crop', has(a, 'libx264') && !has(a, 'copy'));
+  a = make({ quick: true, edit: { speed: 1 } });
+  ok('but an edit that changes nothing leaves it a copy', has(a, 'copy') && !has(a, 'libx264'));
+  ok('the trim is still exact for an edited clip', make({ edit: { mirror: true } })[make({ edit: { mirror: true } }).indexOf('-ss') + 1] === '10.000');
+
+  const junk = [null, 5, 'mirror', [1, 2], { turn: 'x', speed: NaN, crop: { x: 'a' } }, { speed: -3 }, { crop: 7 }];
+  junk.forEach((j, i) => {
+    const out = make({ edit: j });
+    ok('rubbish for an edit (' + i + ') is ignored or made safe, never put on the command line',
+       out.every((x) => typeof x === 'string' && !/NaN|undefined|Infinity/.test(x)), JSON.stringify(out));
+  });
+  eq('a speed beyond the range is held to it', make({ edit: { speed: 100 } })[make({ edit: { speed: 100 } }).indexOf('-af') + 1], 'atempo=2,atempo=2');
+  eq('and the other end', make({ edit: { speed: 0.01 } })[make({ edit: { speed: 0.01 } }).indexOf('-af') + 1], 'atempo=0.5,atempo=0.5');
 }
 
 function readingOutput(){
@@ -161,6 +238,25 @@ async function offline(){
 
   r = await ex.exportClip(job({ name: '  CON  ', sessionName: '???' }));
   ok('a dangerous name is made safe', r.ok && path.basename(r.path) === '_CON.mp4' && path.basename(path.dirname(r.path)) === 'Session', r.path);
+
+  /* ---------- an edited clip goes through the same door ---------- */
+  events.length = 0;
+  r = await ex.exportClip(job({ name: 'Mirrored slow', rotation: 90, edit: { mirror: true, speed: 0.5, crop: { x: 0, y: 0, w: 0.5, h: 0.5 } } }));
+  ok('an edited clip is made', r.ok, JSON.stringify(r));
+  const ea = calls().pop().argv;
+  const evf = ea[ea.indexOf('-vf') + 1];
+  ok('with the edit on the command line, after the session\'s own turn',
+     /^transpose=1,hflip,crop=w=trunc\(iw\*0\.5\/2\)\*2.*,setpts=PTS\/0\.5$/.test(evf), evf);
+  eq('and the sound slowed to match', ea[ea.indexOf('-af') + 1], 'atempo=0.5');
+  eq('still asking for the clip\'s own length of source', ea[ea.indexOf('-t') + 1], '30.000');
+  ok('and still finishing at a hundred per cent', events.length && events[events.length - 1].phase === 'done');
+  r = await ex.exportClip(job({ name: 'Nonsense edit', edit: { turn: 'x', crop: 'all', speed: 'fast' } }));
+  ok('an edit that is nonsense is ignored rather than refused', r.ok, JSON.stringify(r));
+  const na = calls().pop().argv;
+  ok('and the clip is the plain one', na[na.indexOf('-vf') + 1] === 'scale=trunc(iw/2)*2:trunc(ih/2)*2' && na.indexOf('-af') < 0);
+  r = await ex.exportClip(job({ name: 'Quick edited', quick: true, edit: { mirror: true } }));
+  const qa = calls().pop().argv;
+  ok('a quick cut with an edit is encoded, as the window says it will be', r.ok && qa.indexOf('libx264') >= 0 && qa.indexOf('copy') < 0);
 
   /* ---------- refusals, before anything is started ---------- */
   const n = calls().length;
@@ -296,6 +392,35 @@ async function real(){
   info = r.ok ? await inspect(ff.exe, r.path) : {};
   ok('a quick cut works too, and starts at the beginning', r.ok && info.seconds !== null && info.seconds > 2 && info.seconds < 3.5, JSON.stringify(info) + ' ' + JSON.stringify(r));
 
+  /* ---------- what an edit does to a real clip ---------- */
+  const edited = async (name, extra, want) => {
+    const res = await ex.exportClip(job(Object.assign({ name }, extra)));
+    const i = res.ok ? await inspect(ff.exe, res.path) : {};
+    ok(name, res.ok && want(i), JSON.stringify(i) + ' ' + JSON.stringify(res.error || ''));
+    return i;
+  };
+  const sized = (w, h) => (i) => i.width === w && i.height === h && i.seconds !== null && Math.abs(i.seconds - 2) < 0.2;
+  await edited('mirrored is the same size and length', { edit: { mirror: true } }, sized(320, 240));
+  await edited('flipped is too', { edit: { turn: 180, mirror: true } }, sized(320, 240));
+  await edited('turned right swaps the sides', { edit: { turn: 90 } }, sized(240, 320));
+  await edited('so does turned left, mirrored', { edit: { turn: 270, mirror: true } }, sized(240, 320));
+  await edited('the session\'s turn and the clip\'s add up to the right way up', { rotation: 90, edit: { turn: 90 } }, sized(320, 240));
+  await edited('half of the picture, from the middle', { edit: { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } } }, sized(160, 120));
+  await edited('a third from the right edge, with even sides', { edit: { crop: { x: 0.6667, y: 0, w: 0.3333, h: 1 } } }, sized(106, 240));
+  await edited('a crop is of the turned picture', { edit: { turn: 90, crop: { x: 0, y: 0, w: 1, h: 0.5 } } }, sized(240, 160));
+  await edited('slow motion at half speed takes twice as long',
+               { edit: { speed: 0.5 } }, (i) => i.width === 320 && i.seconds > 3.7 && i.seconds < 4.3);
+  await edited('a quarter speed takes four times as long',
+               { edit: { speed: 0.25 } }, (i) => i.seconds > 7.5 && i.seconds < 8.5);
+  await edited('twice as fast takes half as long',
+               { edit: { speed: 2 } }, (i) => i.seconds > 0.8 && i.seconds < 1.3);
+  await edited('muted has the picture and no sound', { edit: { mute: true } }, (i) => i.h264 && !i.aac && i.width === 320);
+  await edited('unmuted keeps its sound', { edit: { mirror: true } }, (i) => i.h264 && i.aac);
+  await edited('everything at once',
+               { rotation: 90, edit: { turn: 90, mirror: true, crop: { x: 0.1, y: 0.1, w: 0.6, h: 0.5 }, speed: 0.5, mute: true } },
+               (i) => i.width === 192 && i.height === 120 && i.seconds > 3.7 && i.seconds < 4.3 && !i.aac);
+  await edited('a quick cut with an edit is encoded, so the edit is there', { quick: true, edit: { turn: 90 } }, (i) => i.h264 && i.width === 240 && i.height === 320);
+
   r = await ex.exportClip(job({ name: 'Past the end', start: 50, end: 60 }));
   ok('a clip beyond the end of the video is refused and leaves nothing',
      !r.ok && !fs.existsSync(path.join(dir, 'Clips', 'Real session', 'Past the end.mp4')) &&
@@ -311,6 +436,7 @@ async function real(){
 async function main(){
   names();
   commandLines();
+  edits();
   readingOutput();
   await offline();
   await cancelling();

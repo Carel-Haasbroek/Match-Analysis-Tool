@@ -174,7 +174,7 @@ app.whenReady().then(() => {
       const ui = await run(win, `({
         clipControl: !document.getElementById('clip-control').classList.contains('hidden'),
         add: !document.getElementById('clip-add-btn').classList.contains('hidden'),
-        again: !document.getElementById('clip-download-btn').classList.contains('hidden'),
+        again: !document.getElementById('clips-yt').classList.contains('hidden'),
         tab: !document.getElementById('tab-clips').classList.contains('hidden')
       })`);
       check('it is an ordinary video file now: clips can be cut, and it is not offered for download again', ui.clipControl && ui.add && ui.tab && !ui.again, JSON.stringify(ui));
@@ -275,6 +275,61 @@ app.whenReady().then(() => {
       await click(win, 'tools-update');
       await waitFor(win, `/cannot be updated/.test(document.getElementById('tools-hint').textContent)`, 8000);
       check('Update downloader answers rather than hanging', /cannot be updated/.test(await text(win, 'tools-hint')), await text(win, 'tools-hint'));
+
+      /* ---------- a YouTube video, in the Clips tab ---------- */
+      /* The page takes a ready-made YT object in place of fetching YouTube's player, which
+         is how this opens a YouTube session without the web. */
+      await run(win, `window.YT = {
+        PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 },
+        Player: function(id, opts){
+          var t = 12, state = 2;
+          this.getDuration = function(){ return 3725; };
+          this.getCurrentTime = function(){ return t; };
+          this.getVideoData = function(){ return { title: 'A stand-in stream' }; };
+          this.setVolume = function(){}; this.mute = function(){}; this.unMute = function(){};
+          this.getVolume = function(){ return 100; }; this.isMuted = function(){ return false; };
+          this.setPlaybackRate = function(){}; this.getPlaybackRate = function(){ return 1; };
+          this.seekTo = function(x){ t = x; }; this.playVideo = function(){ state = 1; };
+          this.pauseVideo = function(){ state = 2; }; this.getPlayerState = function(){ return state; };
+          this.destroy = function(){};
+          setTimeout(function(){ opts.events.onReady(); }, 30);
+        }
+      }; 0`);
+      await run(win, `document.getElementById('new-session-btn').click();
+        document.getElementById('segment-url').value = 'https://www.youtube.com/watch?v=FakeStream1';
+        document.getElementById('segment-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); 0`);
+      const ytUp = await waitFor(win, `/ \\/ 1:02:05$/.test(document.getElementById('time-display').textContent)`, 8000);
+      check('a YouTube video opens (with a stand-in for its player)', ytUp, await text(win, 'time-display'));
+      const yt = await run(win, `({
+        tab: !document.getElementById('tab-clips').classList.contains('hidden'),
+        control: !document.getElementById('clip-control').classList.contains('hidden'),
+        make: !document.getElementById('clip-make-btn').classList.contains('hidden'),
+        add: !document.getElementById('clip-add-btn').classList.contains('hidden'),
+        card: !document.getElementById('clips-yt').classList.contains('hidden'),
+        list: !document.getElementById('clips-list').classList.contains('hidden'),
+        bar: !document.getElementById('clips-bar').classList.contains('hidden'),
+        notesTab: document.getElementById('tab-notes').classList.contains('selected')
+      })`);
+      check('it has the Clips tab too, opening on Notes', yt.tab && yt.notesTab, JSON.stringify(yt));
+      check('with Make clip, not Add clip, and the offer to download it', yt.control && yt.make && !yt.add && yt.card, JSON.stringify(yt));
+      check('and no list of clips or export bar, which are for a video on this computer', !yt.list && !yt.bar, JSON.stringify(yt));
+      await click(win, 'tab-clips');
+      const ytTab = await run(win, `({ shown: !document.getElementById('pane-clips').classList.contains('hidden'),
+        hint: document.getElementById('clips-hint').textContent,
+        inCard: !!document.querySelector('#clips-yt #clip-download-btn'),
+        cardText: document.getElementById('clips-yt').textContent })`);
+      check('its tab shows the controls, the download and what it is for', ytTab.shown && ytTab.inCard &&
+            /crop, mirror, flip, turn or slow/.test(ytTab.cardText) && /Make clip/.test(ytTab.hint), JSON.stringify(ytTab));
+      const before = downloads().length, probed = probes().length;
+      await click(win, 'clip-download-btn');
+      const opened = await waitFor(win, `document.getElementById('download-modal').classList.contains('open')`, 3000);
+      check('Download video… opens the download window', opened);
+      await lookedUp(win);
+      check('for this video, looked up and nothing more',
+            probes().length === probed + 1 && probes()[probes().length - 1].argv.join(' ').indexOf('FakeStream1') >= 0 &&
+            downloads().length === before, JSON.stringify(probes().map((c) => c.argv.slice(-2))));
+      await click(win, 'dl-cancel');
+      await wait(200);
 
       /* ---------- the whole way through ---------- */
       const errs = await run(win, `window.__errs`);

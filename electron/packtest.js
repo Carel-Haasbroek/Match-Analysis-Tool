@@ -160,10 +160,36 @@ function main(){
 
   console.log('  ' + needed.size + ' files reachable, ' + list.length + ' listed');
 
+  checkServed();
   checkBundledTools();
 
   console.log(failures ? '\n' + failures + ' FAILURE(S)\n' : '\npackage checks passed\n');
   process.exit(failures ? 1 : 0);
+}
+
+/*
+ * The window is loaded over the local server, and that server hands out an explicit list of
+ * files and 404s for the rest. A page that asks for a file that is not on the list loses it
+ * without a sound in the packaged app, where nobody is watching a console: the window
+ * starts, and whatever that file did is simply not there. So the page's own references are
+ * held against the list.
+ */
+function checkServed(){
+  console.log('\nwhat the local server hands out');
+  const text = fs.readFileSync(path.join(ROOT, 'electron', 'server.js'), 'utf8');
+  const m = /const SERVE = new Set\(\[([^\]]*)\]\)/.exec(text);
+  const served = new Set(m ? (m[1].match(/'([^']+)'/g) || []).map((s) => s.slice(1, -1)) : []);
+  ok('the server has a list of the files it serves', served.size > 0);
+
+  const refs = matches(path.join(ROOT, 'app.html'), HTML_REF)
+    .filter((s) => !/^(?:[a-z]+:|\/\/|#)/i.test(s));
+  const unserved = refs.filter((r) => !served.has(r));
+  ok('it serves every file the page asks for', unserved.length === 0,
+     unserved.join(', ') + '  (add to SERVE in electron/server.js)');
+  const gone = Array.from(served).filter((f) => !fs.existsSync(path.join(ROOT, f)));
+  ok('and nothing on the list is missing', gone.length === 0, gone.join(', '));
+  ok('and every file on the list is in the package',
+     Array.from(served).every((f) => (pkg.build.files || []).some((p) => toRegExp(p).test(f))));
 }
 
 /*

@@ -282,7 +282,7 @@ ipcMain.handle('clip:export', (e, job) => {
   job = job || {};
   return exporter.exportClip({
     id: job.id, src: job.src, start: job.start, end: job.end, name: job.name,
-    sessionName: job.sessionName, rotation: job.rotation, quick: !!job.quick,
+    sessionName: job.sessionName, rotation: job.rotation, edit: job.edit, quick: !!job.quick,
     duration: job.duration, srcBytes: job.srcBytes,
     dir: downloadDir(job.dir)
   });

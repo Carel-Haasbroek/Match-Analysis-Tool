@@ -2712,8 +2712,13 @@
       var bar = function(a, b, title, cls){
         var r = document.createElement('div');
         r.className = 'mark-range' + (cls ? ' ' + cls : '');
-        r.style.left = (Math.max(0, a / d) * 100) + '%';
-        r.style.width = (Math.max(0.2, Math.min(1, b / d) - Math.max(0, a / d) ) * 100) + '%';
+        /* a fraction of the strip; a very short clip is still wide enough to see and click
+           (a fifth of one per cent), and never runs past the end */
+        var least = 0.002;
+        var from = Math.min(Math.max(0, a / d), 1 - least);
+        var to = Math.min(1, b / d);
+        r.style.left = (from * 100) + '%';
+        r.style.width = (Math.max(least, to - from) * 100) + '%';
         r.title = title;
         markStrip.appendChild(r);
         return r;
@@ -3071,19 +3076,24 @@
 
   function updateClipUi(){
     var box = $('clip-control');
-    /* On a full YouTube video the marks make a clip *session*: a clip of a clip is
-       confusing, so a segment does not offer it. On a video file they add a clip to
-       the Clips tab, which can be saved as a file of its own. */
+    /* The Clips tab is where every clip and editing tool lives. On a full YouTube video
+       the marks make a clip *session* (a clip of a clip is confusing, so a segment offers
+       neither), and the tab offers to download the video, which is what makes cutting and
+       editing possible. On a video file the marks add a clip to the list below it, which
+       can be edited and saved as a file of its own. */
     var yt = !!player && !!source && source.kind === 'youtube' && !isClip();
     var file = clipsAvailable();
     var can = yt || file;
     box.classList.toggle('hidden', !can);
     $('share-clip-btn').classList.toggle('hidden', !isClip());
-    $('tab-clips').classList.toggle('hidden', !file);
-    if (!file && clipTab === 'clips') showTab('notes');
+    $('tab-clips').classList.toggle('hidden', !can);
+    if (!can && clipTab === 'clips') showTab('notes');
+    $('clips-yt').classList.toggle('hidden', !yt);
+    $('clips-bar').classList.toggle('hidden', !file);
+    $('clips-list').classList.toggle('hidden', !file);
     $('clip-make-btn').classList.toggle('hidden', !yt);
-    $('clip-download-btn').classList.toggle('hidden', !yt);
     $('clip-add-btn').classList.toggle('hidden', !file);
+    paintClipsHint();
     if (!can) return;
 
     var label = $('clip-range'), ready = clipIn !== null && clipOut !== null && clipOut > clipIn;
@@ -3097,17 +3107,25 @@
     renderMarks();
   }
 
+  /* I, O and C work from the Notes tab too; the readout is in the Clips tab, so say what
+     happened where the person is looking */
+  function markingNotice(text){ if (clipTab !== 'clips') setNotice(text, 7000); }
+
   $('clip-in-btn').addEventListener('click', function(){
     if (!player) return;
     clipIn = player.getTime();
     if (clipOut !== null && clipOut <= clipIn) clipOut = null;
     updateClipUi();
+    markingNotice('Clip starts at ' + fmt(clipIn) +
+                  (clipOut !== null ? ' and ends at ' + fmt(clipOut) + ' — press C to add it' : ' — press O where it ends'));
   });
   $('clip-out-btn').addEventListener('click', function(){
     if (!player) return;
     clipOut = player.getTime();
     if (clipIn !== null && clipIn >= clipOut) clipIn = null;
     updateClipUi();
+    markingNotice('Clip ends at ' + fmt(clipOut) +
+                  (clipIn !== null ? ' — press C to add it' : ' — press I where it starts'));
   });
   $('clip-reset-btn').addEventListener('click', function(){
     clipIn = clipOut = null;
@@ -3143,10 +3161,22 @@
   var exportingId = null, exportingAll = false;
   var quickCut = false;
   var dlDir = '';                  /* where downloads and clips go; empty means the app's default */
+  var editingId = null;            /* the clip whose editor is open (one at a time) */
+  var cropMode = false;            /* the crop box is on the picture, to be moved and resized */
+  var cropShape = 'free';          /* the shape the box is held to: an id from ClipEdit.ASPECTS */
+  var cropDrag = null;             /* a box being dragged: { handle, box, from, ratio, now } */
+  var ed = null;                   /* the open editor's pieces: { id, stage, canvas, ctx } */
+  var edPaintTimer = 0, edPaintFrame = 0;
 
-  /* only a video file on this computer: a YouTube player cannot be cut, and a match of
-     several videos has no single file to cut (that is for later) */
+  /* only a video file on this computer can be cut and edited: a YouTube player cannot, and
+     a session of several videos has no single file to cut (that is for later) */
   function clipsAvailable(){ return !!(player && source && source.kind === 'file' && source.filePath); }
+
+  /* The tab itself is there for that, and for a whole YouTube video, where it offers the
+     download that makes cutting possible. Not for a clip of one. */
+  function clipsTabAvailable(){
+    return clipsAvailable() || !!(player && source && source.kind === 'youtube' && !isClip());
+  }
 
   function clipsKey(){ return videoKey ? siblingKey(videoKey, 'vnotes:clips:') : null; }
   function sortClips(){
@@ -3155,6 +3185,7 @@
   function resetClips(){
     clips = []; dirtyClips = {}; removedClips = []; clipJobs = {};
     currentClipId = null; exportingAll = false;
+    closeEditor();
     showTab('notes');
     renderClips();
   }
@@ -3165,14 +3196,27 @@
     return store.get(key).then(function(v){
       if (key !== clipsKey()) return;                    /* another session opened meanwhile */
       clips = (v && Array.isArray(v.clips)) ? v.clips : [];
+      /* an edit written by another version, or half-written, is made safe here and only in
+         memory: nothing is marked changed, so nothing is rewritten because of it */
+      clips.forEach(function(c){
+        var e = ClipEdit.normaliseEdit(c && c.edit);
+        if (e) c.edit = e; else if (c) delete c.edit;
+      });
       sortClips();
       renderClips();
       renderMarks();
     });
   }
 
-  /* the fields a clip has, and nothing a window added to it for its own use */
-  function plainClip(c){ return { id: c.id, name: c.name, start: c.start, end: c.end, created: c.created || 0 }; }
+  /* the fields a clip has, and nothing a window added to it for its own use. `edit` is
+     there only when something has been done, so a clip nobody has edited is stored exactly
+     as it was before editing existed, and an older version reads it unchanged. */
+  function plainClip(c){
+    var out = { id: c.id, name: c.name, start: c.start, end: c.end, created: c.created || 0 };
+    var e = ClipEdit.normaliseEdit(c.edit);
+    if (e) out.edit = e;
+    return out;
+  }
 
   /* Sends the changes. The pending sets are emptied before the write starts, so a second
      change made while it is in flight is kept for the next one; if the write fails they
@@ -3227,26 +3271,37 @@
     if (input){ input.focus(); input.select(); input.scrollIntoView({ block: 'nearest' }); }
   }
 
-  /* where a clip's file was last saved, if it is still the same stretch of video */
+  /* What a saved file was made from, besides the stretch it covers: what was done to the
+     clip, and how the session was turned at the time. A file made from something else is
+     not this clip's any more. */
+  function clipSig(c){
+    var k = ClipEdit.editKey(c.edit);
+    return k + (rotation ? (k ? ' ' : '') + 'r' + rotation : '');
+  }
+
+  /* where a clip's file was last saved, if it is still the same stretch of video, edited
+     the same way */
   function clipFileOf(c){
     var e = videoKey ? entryFor(videoKey) : null;
     var f = e && e.clipFiles && e.clipFiles[c.id];
-    return (f && f.path && f.start === c.start && f.end === c.end) ? f : null;
+    return (f && f.path && f.start === c.start && f.end === c.end && (f.sig || '') === clipSig(c)) ? f : null;
   }
   function clipEverExported(c){
     var e = videoKey ? entryFor(videoKey) : null;
     return !!(e && e.clipFiles && e.clipFiles[c.id]);
   }
-  function rememberClipFile(key, c, path){
+  /* `made` is what the file was cut from when the export began: the clip may have been
+     changed while it ran, and the file is then not the clip's */
+  function rememberClipFile(key, c, path, made){
     var e = entryFor(key);
     if (!e) return;
     if (!e.clipFiles) e.clipFiles = {};
-    e.clipFiles[c.id] = { path: path, start: c.start, end: c.end };
+    e.clipFiles[c.id] = { path: path, start: made.start, end: made.end, sig: made.sig };
     saveLibrary();
   }
 
   function showTab(name){
-    if (name === 'clips' && !clipsAvailable()) name = 'notes';
+    if (name === 'clips' && !clipsTabAvailable()) name = 'notes';
     clipTab = name;
     var clipsOn = name === 'clips';
     $('tab-notes').classList.toggle('selected', !clipsOn);
@@ -3320,6 +3375,7 @@
     removedClips.push(c.id);
     delete clipJobs[c.id];
     if (currentClipId === c.id) currentClipId = null;
+    if (editingId === c.id) closeEditor();
     saveClips();
     renderClips();
     renderMarks();
@@ -3342,6 +3398,28 @@
     return s;
   }
 
+  /* what the tab says under the list, which differs for a video file and a YouTube video */
+  function paintClipsHint(){
+    var hint = $('clips-hint');
+    if (!hint) return;
+    /* the editor has its own hints, and the room is better spent on the editor */
+    hint.classList.toggle('hidden', !!editingId);
+    if (source && source.kind === 'youtube' && !isClip()){
+      hint.textContent = 'Mark where a part starts and ends with I and O, and Make clip opens just that ' +
+        'part as a session of its own, with notes of its own. To save clips as video files — and to ' +
+        'crop, mirror, flip, turn or slow them down — download the video first.';
+      return;
+    }
+    hint.textContent = clips.length
+      ? (sessionWritable ? 'Name each clip for the person it is for, press Edit to crop, mirror, flip, ' +
+         'turn or slow it down, then export it. ' : '') +
+        'Clips are saved as ordinary video files that play on any phone. A quick cut copies the ' +
+        'picture as it is, so a clip with edits is always saved the full way.'
+      : 'Mark where a clip starts and ends with I and O while you watch, then press C to add it. ' +
+        'Give it the name of the person it is for, edit it if it needs it, and export it to send ' +
+        'them just that part.';
+  }
+
   function renderClips(){
     var list = $('clips-list');
     if (!list) return;
@@ -3349,7 +3427,14 @@
                   document.activeElement.classList.contains('clip-name')
                     ? document.activeElement.closest('.clip-row').dataset.id : null;
     var typed = focused ? document.activeElement.value : null;
+    /* a button that was just pressed (Edit, or one in the editor): the list is rebuilt
+       around it, so the one that was pressed is found again by its row and name */
+    var act = document.activeElement, focusTool = null;
+    if (act && act.dataset && act.dataset.tool && act.closest && act.closest('.clip-row')){
+      focusTool = '.clip-row[data-id="' + act.closest('.clip-row').dataset.id + '"] [data-tool="' + act.dataset.tool + '"]';
+    }
     list.innerHTML = '';
+    ed = null;                 /* the open editor's pieces are about to be made again */
 
     $('clips-heading').textContent = clips.length ? 'Clips (' + clips.length + ')' : 'Clips';
     var pending = clips.filter(function(c){ return !clipFileOf(c); }).length;
@@ -3357,12 +3442,7 @@
     $('clips-all-btn').textContent = busy && exportingAll ? 'Stop' : 'Export all' + (pending ? ' (' + pending + ')' : '');
     $('clips-all-btn').disabled = !clips.length || (!busy && !pending) || (busy && !exportingAll);
     $('clips-quick').checked = quickCut;
-
-    $('clips-hint').textContent = clips.length
-      ? (sessionWritable ? 'Name each clip for the person it is for, then export it. ' : '') +
-        'Clips are saved as ordinary video files that play on any phone.'
-      : 'Mark where a clip starts and ends with I and O while you watch, then press C to add it. ' +
-        'Give it the name of the person it is for, and export it to send them just that part.';
+    paintClipsHint();
 
     clips.forEach(function(c){
       var row = el('div', 'clip-row' + (c.id === currentClipId ? ' current' : ''));
@@ -3397,12 +3477,22 @@
         if (e.key === 'Escape'){ e.stopPropagation(); name.value = c.name; name.blur(); }
       });
 
+      var editOpen = editingId === c.id;
+      var editBtn = el('button', 'clip-edit-btn' + (editOpen ? ' selected' : ''), editOpen ? 'Done' : 'Edit');
+      editBtn.type = 'button';
+      editBtn.dataset.tool = 'open';
+      editBtn.title = editOpen ? 'Close the editor'
+                    : sessionWritable ? 'Crop, mirror, flip, turn or slow down this clip' : READONLY_TITLE;
+      editBtn.disabled = !sessionWritable && !editOpen;
+      editBtn.setAttribute('aria-expanded', editOpen ? 'true' : 'false');
+      editBtn.addEventListener('click', function(){ toggleEditor(c); });
+
       var del = el('button', 'clip-del', '✕');
       del.type = 'button';
       del.title = sessionWritable ? 'Remove this clip' : READONLY_TITLE;
       del.disabled = !sessionWritable;
       del.addEventListener('click', function(){ removeClip(c); });
-      top.appendChild(play); top.appendChild(name); top.appendChild(del);
+      top.appendChild(play); top.appendChild(name); top.appendChild(editBtn); top.appendChild(del);
       row.appendChild(top);
 
       var bottom = el('div', 'clip-bottom');
@@ -3454,14 +3544,29 @@
         bar.appendChild(fill);
         row.appendChild(bar);
       }
+
+      /* what has been done to it, at a glance; while the editor is open it says so itself */
+      var said = ClipEdit.summaryOf(c.edit);
+      if (said.length && !editOpen){
+        var tags = el('div', 'clip-edits');
+        said.forEach(function(s){ tags.appendChild(el('span', 'tag', s)); });
+        row.appendChild(tags);
+      }
+      if (editOpen) row.appendChild(buildEditor(c));
       list.appendChild(row);
     });
+    if (editingId && !ed) closeEditor();     /* its clip is gone, removed from another machine */
 
-    /* a rebuild must not take the cursor out of a name being typed */
+    /* a rebuild must not take the cursor out of a name being typed, or off the button
+       that was just pressed */
     if (focused){
       var again = list.querySelector('.clip-row[data-id="' + focused + '"] .clip-name');
       if (again) again.focus();
+    } else if (focusTool){
+      var pressed = list.querySelector(focusTool);
+      if (pressed && !pressed.disabled) pressed.focus();
     }
+    queueEditorPaint();
   }
 
   /* Progress arrives many times a second; the bar and the number are updated in place
@@ -3492,12 +3597,14 @@
       return Promise.resolve(false);
     }
     var key = videoKey;
+    var made = { start: c.start, end: c.end, sig: clipSig(c) };
     exportingId = c.id;
     clipJobs[c.id] = { percent: 0 };
     renderClips();
     return Promise.resolve(DESKTOP.exportClip({
       id: c.id, src: source.filePath, start: c.start, end: c.end, name: c.name,
       sessionName: displayName() || source.label, rotation: rotation, quick: quickCut,
+      edit: ClipEdit.normaliseEdit(c.edit) || undefined,
       duration: player ? player.getDuration() : 0, srcBytes: source.fileSize || 0,
       dir: dlDir || undefined
     })).then(function(r){
@@ -3505,7 +3612,7 @@
       var here = key === videoKey;
       var outcome = false;
       if (r && r.ok){
-        rememberClipFile(key, c, r.path);
+        rememberClipFile(key, c, r.path, made);
         if (here) delete clipJobs[c.id];
         outcome = true;
       } else if (r && r.error && r.error.code === 'cancelled'){
@@ -3550,6 +3657,334 @@
     quickCut = this.checked;
     savePrefs();
   });
+
+  /* ---------- editing a clip ---------- */
+  /* The editor is a card inside the clip's row. It draws a preview from the video that is
+     already loaded - the picture as the saved file will have it: turned, mirrored, cropped -
+     so the player above, with its notes and drawings, is left exactly as it is. What is done
+     to a clip is stored on the clip alone (`edit`, see clipedit.js), and the saved file is
+     cut from the original video by ffmpeg from that same description (clipexport.js); a
+     test holds the preview and the file to the same picture.
+
+     Speed and sound are not part of the preview, which is a still frame or the notes player
+     going at its own pace: they are in the file. */
+
+  function toggleEditor(c){
+    if (editingId === c.id){ closeEditor(); renderClips(); return; }
+    editingId = c.id;
+    cropMode = false; cropShape = 'free'; cropDrag = null;
+    /* the picture to work on is this clip's: if the video is somewhere else, go to its start */
+    if (player){
+      var t = player.getTime();
+      if (t < c.start - 0.05 || t > c.end) jumpTo(c.start);
+    }
+    renderClips();
+    var card = document.querySelector('.clip-row[data-id="' + c.id + '"] .clip-editor');
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeEditor(){
+    editingId = null; cropMode = false; cropDrag = null; ed = null; cropShape = 'free';
+    if (edPaintTimer){ clearTimeout(edPaintTimer); edPaintTimer = 0; }
+    if (edPaintFrame){ cancelAnimationFrame(edPaintFrame); edPaintFrame = 0; }
+  }
+
+  /* Every tool ends here: the clip is changed, saved, and the row and card drawn again.
+     Returns whether anything changed. */
+  function changeEdit(c, next){
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return false; }
+    next = ClipEdit.normaliseEdit(next);
+    if (ClipEdit.editKey(next) === ClipEdit.editKey(c.edit)) return false;
+    if (next) c.edit = next; else delete c.edit;
+    dirtyClips[c.id] = true;
+    saveClips();
+    renderClips();
+    return true;
+  }
+
+  /* the size of the picture as it stands, in the video's own pixels: after the session's turn
+     and the clip's own */
+  function frameOf(c){
+    return ClipEdit.orientedSize(video.videoWidth || 16, video.videoHeight || 9,
+                                 ClipEdit.totalTurn(rotation, c.edit));
+  }
+  function shapeRatio(){
+    for (var i = 0; i < ClipEdit.ASPECTS.length; i++){
+      if (ClipEdit.ASPECTS[i].id === cropShape) return ClipEdit.ASPECTS[i].ratio;
+    }
+    return null;
+  }
+
+  function turnOrMirror(c, what){
+    /* a quarter turn changes a box's shape, so a held shape (16:9) would be the wrong way round */
+    if (what === 'left' || what === 'right') cropShape = 'free';
+    changeEdit(c, ClipEdit.act(c.edit, what));
+  }
+  function toggleCrop(c){
+    cropMode = !cropMode;
+    cropDrag = null;
+    var e = ClipEdit.normaliseEdit(c.edit);
+    /* start with most of the picture, so there is a box to see and to pull in */
+    if (cropMode && !(e && e.crop) &&
+        changeEdit(c, ClipEdit.withCrop(c.edit, { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }))) return;
+    renderClips();
+  }
+  function chooseShape(c, id){
+    cropShape = id;
+    var ratio = shapeRatio();
+    var e = ClipEdit.normaliseEdit(c.edit), b = e && e.crop, f = frameOf(c);
+    if (ratio && changeEdit(c, ClipEdit.withCrop(c.edit,
+          ClipEdit.boxForRatio(ratio, f.w, f.h, b ? b.x + b.w / 2 : 0.5, b ? b.y + b.h / 2 : 0.5)))) return;
+    renderClips();
+  }
+  function clearCrop(c){
+    cropMode = false; cropDrag = null; cropShape = 'free';
+    if (!changeEdit(c, ClipEdit.withCrop(c.edit, null))) renderClips();
+  }
+  function resetEdits(c){
+    cropMode = false; cropDrag = null; cropShape = 'free';
+    if (!changeEdit(c, null)) renderClips();
+  }
+
+  function buildEditor(c){
+    var card = el('div', 'clip-editor');
+    var edit = ClipEdit.normaliseEdit(c.edit) || {};
+    var can = sessionWritable;
+
+    function tool(text, title, name, on){
+      var b = el('button', 'ed-btn', text);
+      b.type = 'button';
+      b.dataset.tool = name;
+      b.title = can ? title : READONLY_TITLE;
+      b.disabled = !can;
+      b.addEventListener('click', on);
+      return b;
+    }
+    function line(label){
+      var r = el('div', 'ed-row');
+      r.appendChild(el('span', 'ed-label', label));
+      card.appendChild(r);
+      return r;
+    }
+
+    var stage = el('div', 'ed-stage');
+    var canvas = document.createElement('canvas');
+    canvas.className = 'ed-canvas';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'How the clip will look when it is saved');
+    stage.appendChild(canvas);
+    card.appendChild(stage);
+    ed = { id: c.id, stage: stage, canvas: canvas, ctx: canvas.getContext('2d') };
+    wireCropPointer(c, canvas);
+
+    var picture = line('Picture');
+    [['left', '↺', 'Turn left', 'Turn the picture a quarter turn to the left'],
+     ['right', '↻', 'Turn right', 'Turn the picture a quarter turn to the right'],
+     ['mirror', '⇆', 'Mirror', 'Swap left and right, as in a mirror'],
+     ['flip', '⇅', 'Flip', 'Swap top and bottom']].forEach(function(t){
+      var b = tool(t[1] + ' ' + t[2], t[3], t[0], function(){ turnOrMirror(c, t[0]); });
+      b.setAttribute('aria-label', t[2]);
+      picture.appendChild(b);
+    });
+
+    var crop = line('Crop');
+    var cb = tool(cropMode ? 'Done cropping' : (edit.crop ? 'Adjust crop' : 'Crop'),
+                  'Choose the part of the picture to keep', 'crop', function(){ toggleCrop(c); });
+    cb.classList.toggle('selected', cropMode);
+    crop.appendChild(cb);
+    if (edit.crop) crop.appendChild(tool('Clear', 'Keep the whole picture', 'clearcrop', function(){ clearCrop(c); }));
+    if (cropMode){
+      var shapes = line('Shape');
+      ClipEdit.ASPECTS.forEach(function(a){
+        var b = tool(a.label, a.ratio ? 'Hold the box to ' + a.label : 'Any shape you like',
+                     'shape-' + a.id, function(){ chooseShape(c, a.id); });
+        b.classList.toggle('selected', cropShape === a.id);
+        b.setAttribute('aria-pressed', cropShape === a.id ? 'true' : 'false');
+        shapes.appendChild(b);
+      });
+      card.appendChild(el('p', 'ed-hint', 'Drag the box to move it, and a corner to resize it' +
+        (cropShape === 'free' ? ' (or an edge)' : '') + '.'));
+    }
+
+    var speed = line('Speed');
+    ClipEdit.SPEEDS.forEach(function(s){
+      var b = tool(ClipEdit.speedText(s), s < 1 ? 'Slow motion' : s > 1 ? 'Faster than filmed' : 'As filmed',
+                   'speed-' + s, function(){ changeEdit(c, ClipEdit.withSpeed(c.edit, s)); });
+      b.classList.toggle('selected', Math.abs((edit.speed || 1) - s) < 0.001);
+      b.setAttribute('aria-pressed', b.classList.contains('selected') ? 'true' : 'false');
+      speed.appendChild(b);
+    });
+
+    var sound = line('Sound');
+    var lab = el('label', 'seg-check');
+    var box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !!edit.mute;
+    box.disabled = !can;
+    box.dataset.tool = 'mute';
+    box.addEventListener('change', function(){ changeEdit(c, ClipEdit.withMute(c.edit, box.checked)); });
+    lab.appendChild(box);
+    lab.appendChild(el('span', '', 'Remove the sound'));
+    sound.appendChild(lab);
+
+    var said = ClipEdit.summaryOf(edit);
+    var foot = el('div', 'ed-foot');
+    foot.appendChild(el('span', 'ed-summary', said.length ? said.join(' · ')
+                                                          : 'Nothing changed — saved just as filmed.'));
+    var reset = tool('Reset', 'Undo everything done to this clip', 'reset', function(){ resetEdits(c); });
+    reset.disabled = !can || !said.length;
+    foot.appendChild(reset);
+    card.appendChild(foot);
+    if (edit.speed || edit.mute){
+      card.appendChild(el('p', 'ed-hint', 'Speed and sound are in the saved file, not in this preview.'));
+    }
+    return card;
+  }
+
+  /* what is under the pointer decides what dragging does; see ClipEdit.hitTest */
+  function wireCropPointer(c, canvas){
+    function point(ev){
+      var r = canvas.getBoundingClientRect();
+      return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height, r: r };
+    }
+    function hitAt(p){
+      return ClipEdit.hitTest(currentBox(c), p.x, p.y, 12 / p.r.width, 12 / p.r.height, !!shapeRatio());
+    }
+    function cursorFor(hit){
+      return hit === 'nw' || hit === 'se' ? 'nwse-resize'
+           : hit === 'ne' || hit === 'sw' ? 'nesw-resize'
+           : hit === 'n' || hit === 's' ? 'ns-resize'
+           : hit === 'e' || hit === 'w' ? 'ew-resize'
+           : hit === 'move' ? 'move' : 'default';
+    }
+    canvas.addEventListener('pointerdown', function(ev){
+      if (!cropMode || !sessionWritable || ev.button !== 0) return;
+      var p = point(ev), hit = hitAt(p);
+      if (!hit) return;
+      var box = currentBox(c), f = frameOf(c);
+      /* a held shape is the box's own shape as it is now, so it survives a turn */
+      cropDrag = { handle: hit, box: box, from: p, now: null,
+                   ratio: shapeRatio() ? ClipEdit.pixelRatio(box, f.w, f.h) : null };
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+      ev.preventDefault();
+    });
+    canvas.addEventListener('pointermove', function(ev){
+      if (!cropMode) return;
+      var p = point(ev);
+      if (!cropDrag){ canvas.style.cursor = sessionWritable ? cursorFor(hitAt(p)) : 'default'; return; }
+      var f = frameOf(c);
+      cropDrag.now = cropDrag.handle === 'move'
+        ? ClipEdit.moveBox(cropDrag.box, p.x - cropDrag.from.x, p.y - cropDrag.from.y)
+        : ClipEdit.resizeBox(cropDrag.box, cropDrag.handle, p.x, p.y, cropDrag.ratio, f.w, f.h);
+      paintEditor();
+    });
+    function finish(ev){
+      if (!cropDrag) return;
+      var done = cropDrag.now;
+      cropDrag = null;
+      try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+      if (done) changeEdit(c, ClipEdit.withCrop(c.edit, done));
+    }
+    canvas.addEventListener('pointerup', finish);
+    canvas.addEventListener('pointercancel', finish);
+  }
+
+  /* the box being shown: the one being dragged, else the clip's, else all of the picture */
+  function currentBox(c){
+    if (cropDrag && cropDrag.now) return cropDrag.now;
+    var e = ClipEdit.normaliseEdit(c.edit);
+    return (e && e.crop) || { x: 0, y: 0, w: 1, h: 1 };
+  }
+
+  /* Paint when the picture changes, and keep painting while it plays. A window that is not
+     on screen is given no animation frames, so a timer is set beside the frame request and
+     whichever comes first does the work. */
+  function queueEditorPaint(){
+    if (!ed || edPaintFrame || edPaintTimer) return;
+    var run = function(){
+      if (edPaintFrame){ cancelAnimationFrame(edPaintFrame); edPaintFrame = 0; }
+      if (edPaintTimer){ clearTimeout(edPaintTimer); edPaintTimer = 0; }
+      paintEditor();
+      if (ed && !video.paused && !video.ended) queueEditorPaint();
+    };
+    edPaintFrame = requestAnimationFrame(run);
+    edPaintTimer = setTimeout(run, 80);
+  }
+  ['loadeddata', 'seeked', 'play', 'playing', 'pause', 'timeupdate'].forEach(function(n){
+    video.addEventListener(n, queueEditorPaint);
+  });
+  window.addEventListener('resize', queueEditorPaint);
+
+  /*
+   * The preview. The saved file is the original picture turned, then mirrored, then cropped
+   * (clipexport.js builds the filters in that order), and this draws it in the same order:
+   * the frame is centred, mirrored, turned, and drawn, and the part to keep is then moved
+   * into the canvas. While the box is being drawn the whole picture is shown with the
+   * outside of the box dimmed, because that is what there is to point at.
+   */
+  function paintEditor(){
+    if (!ed || !ed.canvas.isConnected) return;
+    var c = clipById(ed.id);
+    if (!c) return;
+    var cv = ed.canvas, ctx = ed.ctx;
+    var vw = video.videoWidth, vh = video.videoHeight;
+    var edit = ClipEdit.normaliseEdit(c.edit);
+    var turn = ClipEdit.totalTurn(rotation, edit);
+    var o = ClipEdit.orientedSize(vw || 16, vh || 9, turn);
+    var crop = (!cropMode && edit && edit.crop) ? edit.crop : null;
+    var viewW = crop ? crop.w * o.w : o.w, viewH = crop ? crop.h * o.h : o.h;
+
+    var availW = Math.max(120, ed.stage.clientWidth - 8);
+    var scale = Math.min(availW / viewW, 240 / viewH);
+    var cssW = Math.max(1, Math.round(viewW * scale)), cssH = Math.max(1, Math.round(viewH * scale));
+    var dpr = window.devicePixelRatio || 1;
+    var pw = Math.max(1, Math.round(cssW * dpr)), ph = Math.max(1, Math.round(cssH * dpr));
+    if (cv.width !== pw || cv.height !== ph){ cv.width = pw; cv.height = ph; }   /* resizing clears it */
+    cv.style.width = cssW + 'px';
+    cv.style.height = cssH + 'px';
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, pw, ph);
+    if (!(vw > 0 && vh > 0 && video.readyState >= 2)) return;         /* nothing to show yet */
+
+    var k = pw / viewW;                                  /* canvas pixels per picture pixel */
+    ctx.setTransform(k, 0, 0, k, crop ? -crop.x * o.w * k : 0, crop ? -crop.y * o.h * k : 0);
+    ctx.translate(o.w / 2, o.h / 2);
+    if (edit && edit.mirror) ctx.scale(-1, 1);           /* after the turn, so it comes first here */
+    ctx.rotate(turn * Math.PI / 180);
+    ctx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    if (cropMode) paintCropBox(ctx, cv, c, dpr);
+  }
+
+  function paintCropBox(ctx, cv, c, dpr){
+    var b = currentBox(c), W = cv.width, H = cv.height;
+    var x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
+    var accent = (getComputedStyle(cv).getPropertyValue('--accent-2') || '').trim() || '#3ce8e0';
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(0, 0, W, y);
+    ctx.fillRect(0, y + h, W, H - y - h);
+    ctx.fillRect(0, y, x, h);
+    ctx.fillRect(x + w, y, W - x - w, h);
+    ctx.lineWidth = dpr;
+    ctx.strokeStyle = 'rgba(255,255,255,.35)';
+    ctx.beginPath();
+    for (var i = 1; i < 3; i++){
+      ctx.moveTo(x + w * i / 3, y); ctx.lineTo(x + w * i / 3, y + h);
+      ctx.moveTo(x, y + h * i / 3); ctx.lineTo(x + w, y + h * i / 3);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 2 * dpr;
+    ctx.strokeStyle = accent;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = accent;
+    var s = 4 * dpr;
+    var pts = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
+    if (!shapeRatio()) pts.push([x + w / 2, y], [x + w / 2, y + h], [x, y + h / 2], [x + w, y + h / 2]);
+    pts.forEach(function(p){ ctx.fillRect(p[0] - s, p[1] - s, 2 * s, 2 * s); });
+  }
 
   /* ---------- downloading a YouTube video ---------- */
   /* The download itself is the main process's job (electron/ytdl.js): this sends it a
@@ -4054,6 +4489,13 @@
     if (e){ e.rotation = rotation; saveLibrary(); }
     overlayKey = null;
     syncOverlay(player.getTime(), true);
+    /* a saved clip was made with the old turn, and a clip's preview is drawn with the new */
+    if (clips.length){
+      renderClips();
+      if (clips.some(function(c){ return c.edit && c.edit.crop; })){
+        setNotice('A crop is drawn on the picture as it is turned — look over the crops on your clips again.', 9000);
+      }
+    }
   });
 
   /* ---------- highlighting the note playback has reached ---------- */

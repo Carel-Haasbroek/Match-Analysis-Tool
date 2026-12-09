@@ -294,7 +294,7 @@ Folders nest, and they are real folders: grouping a session moves its folder ins
 `Notes` tree, so what you see on the home screen is what you see in Explorer.
 
 **Downloading a YouTube video** — paste its link in **+ New session** and click
-**Download…** (or open the video and click **Download video…** beside the clip controls).
+**Download…** (or open the video, go to its **Clips** tab and click **Download video…**).
 Pick a quality and it saves into the folder under **Preferences → Downloads and clips**
 (your *Downloads* folder, in a **Video Notes** folder, unless you change it). It has to be a
 *finished* video: a stream that is still live, or has not started, is turned down with a
@@ -308,18 +308,34 @@ It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the app carries. YouTu
 things from time to time and an old downloader stops working; **Update downloader** in
 Preferences fetches the newest one, and only when you click it.
 
-**Cutting clips to share** — on a video file, mark where a clip starts and ends with
-<kbd>I</kbd> and <kbd>O</kbd>, then press <kbd>C</kbd> (or **Add clip**). It lands in the
-**Clips** tab with the cursor in its name: type the name of the person it is for. Each clip
-can be played, trimmed (**In** / **Out** take the current moment), renamed and removed, and
-shows as a bar on the timeline. **Export** saves it as an ordinary video file — just the
-picture and sound — in `Clips/<session>/<name>.mp4` under the same folder, and **Export
-all** does every clip that is not saved yet. Clips are re-encoded so they start exactly where
-you marked them and play on any phone; **Quick cut** copies instead, which is instant but can
-start a few seconds early. A clip is never exported over another file (a second one is
-`Name (2).mp4`), and removing a clip never deletes the file made from it. A session's clips
-are kept beside its notes in a `clips.<name>.json` file, one per coach like the notes, so
-clips made by two coaches on the same session merge instead of overwriting each other.
+**Cutting and editing clips** — the **Clips** tab, beside Notes, is where every clip and
+editing tool lives. On a video file, mark where a clip starts and ends with <kbd>I</kbd> and
+<kbd>O</kbd> (they work from either tab), then press <kbd>C</kbd> or **Add clip**. It lands in
+the list with the cursor in its name: type the name of the person it is for. Each clip can be
+played, trimmed (**In** / **Out** take the current moment), renamed and removed, and shows as
+a bar on the timeline. A YouTube video has the same tab, where **Make clip** opens the marked
+part as a session of its own and **Download video…** saves it so it can be cut like a file.
+
+**Edit** on a clip opens an editor with a preview of the clip as it will be saved:
+**Turn** left or right, **Mirror** (left and right swapped), **Flip** (top and bottom
+swapped), **Crop** (drag a box over the picture, or pick a shape to hold it to — 16:9, 4:3,
+1:1 for a square, 4:5, or 9:16 for a phone held upright), **Speed** (¼× to 2×, for slow
+motion) and **Remove the sound**. Everything
+is stored on the clip as a small `edit` record and applied by ffmpeg when the clip is
+exported; the video itself is never touched, and **Reset** puts the clip back as filmed. The
+preview is drawn from the same description the export is made from, and
+`electron/clipeditparitytest.js` holds the two to the same picture against a real ffmpeg.
+
+**Export** saves a clip as an ordinary video file — the picture and sound, with its edits — in
+`Clips/<session>/<name>.mp4` under the same folder, and **Export all** does every clip that is
+not saved yet. Clips are re-encoded so they start exactly where you marked them and play on any
+phone; **Quick cut** copies instead, which is instant but can start a few seconds early and
+cannot carry edits, so an edited clip is always saved the full way. A clip is never exported
+over another file (a second one is `Name (2).mp4`), a clip you change after saving it says
+*Changed since saved*, and removing a clip never deletes the file made from it. A session's
+clips and their edits are kept beside its notes in a `clips.<name>.json` file, one per coach
+like the notes, so clips made by two coaches on the same session merge instead of overwriting
+each other.
 
 **Look** — eight themes on the home screen, including MS-DOS phosphor green, an amber CRT,
 Windows 95 grey with proper bevels, Game Boy olive, blueprint, paper for daylight and
@@ -335,7 +351,8 @@ npm test                          # store, shared records, downloader, clip expo
                                   # tool fetcher, headless and offline
 npx electron electron/smoke.js       # launches the real window and checks it
 npx electron electron/commenttest.js # names, threads and merging, in the real window
-npx electron electron/clipstest.js   # the Clips tab, with ffmpeg replaced by a stand-in
+npx electron electron/clipstest.js   # the Clips tab and its editor, ffmpeg replaced by a stand-in
+npx electron electron/clipeditparitytest.js # the editor's preview against a real ffmpeg's output
 npx electron electron/downloadtest.js # the download window, with yt-dlp replaced by one
 npm run tools                     # fetches yt-dlp, QuickJS-ng and ffmpeg into build/tools
 npm run icon                      # regenerates build/icon.ico from build/make-icon.js
@@ -343,10 +360,16 @@ npm run icon                      # regenerates build/icon.ico from build/make-i
 
 None of the tests reaches YouTube. The downloader and the cutter are replaced by the scripts
 in `electron/fixtures/` (`VN_TEST_TOOLS`, honoured only when the app is not packaged), and
-the real ones are looked for in the app's own folders only — never on `PATH`.
+the real ones are looked for in the app's own folders only — never on `PATH`. (The one
+exception is `clipeditparitytest.js`, a test, which compares the editor's preview with what a
+real ffmpeg makes and so looks for one in `VN_REAL_FFMPEG`, then `build/tools`, then `PATH`;
+with none, it says so and passes.)
 
-The app itself is three files — `app.html`, `styles.css`, `app.js` — with no build
-step and no framework. `electron/` adds the desktop shell: a loopback server (which is what
+The app itself is four files — `app.html`, `styles.css`, `app.js` and `clipedit.js` — with
+no build step and no framework. `clipedit.js` is the one piece of logic the window and the
+main process share: what can be done to a clip, and the arithmetic of turning, mirroring and
+cropping it, so the preview and the export are described by the same thing and a test can
+hold them together. `electron/` adds the desktop shell: a loopback server (which is what
 lets YouTube embed and lets local video stream with seeking), a folder-backed store, and a
 preload bridge. Opening `app.html` outside that shell now shows a "needs the desktop app"
 page rather than half-working.

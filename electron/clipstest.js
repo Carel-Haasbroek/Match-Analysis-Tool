@@ -58,6 +58,67 @@ const NOTES = [{ id: 'n1', time: 4.9, text: 'a note that must survive', author: 
   comments: [{ id: 'c1', author: 'Joe', text: 'a note that must survive', at: 1 }] }];
 
 const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+
+/*
+ * What the editor's preview is held against: the video's own frame, mapped by hand.
+ *
+ * The fixture is colour bars with a rainbow strip near the bottom, a circle and a counter at
+ * the right - nothing about it is the same left to right or top to bottom - so a picture that
+ * is mirrored, flipped or turned the wrong way is not the one it should be. Each of the eight
+ * ways a picture can be turned and mirrored is written out here as where a point of the result
+ * comes from in the source, from first principles (a clockwise quarter turn carries the source's
+ * top-left corner to the top-right), without looking at the app's own arithmetic.
+ *
+ * `distance` is the average difference, 0 to 255, between the preview and what the source gives
+ * under one of those mappings, over a grid of points. The right one is close to nothing.
+ */
+const PROBE = `window.__probe = (function(){
+  var vid = document.getElementById('video');
+  function sample(ctx, W, H, u, v){
+    var px = Math.min(W - 3, Math.max(0, Math.round(u * W) - 1)), py = Math.min(H - 3, Math.max(0, Math.round(v * H) - 1));
+    var d = ctx.getImageData(px, py, 3, 3).data, s = [0, 0, 0];
+    for (var i = 0; i < d.length; i += 4){ s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; }
+    return [s[0] / 9, s[1] / 9, s[2] / 9];
+  }
+  function source(turn, mirror){
+    return function(u, v){
+      if (mirror) u = 1 - u;                                  /* the mirror is the last thing done */
+      if (turn === 0) return [u, v];
+      if (turn === 90) return [v, 1 - u];
+      if (turn === 180) return [1 - u, 1 - v];
+      return [1 - v, u];
+    };
+  }
+  function distance(turn, mirror, crop){
+    var cv = document.querySelector('.clip-editor canvas'), ctx = cv.getContext('2d');
+    var raw = document.createElement('canvas'); raw.width = vid.videoWidth; raw.height = vid.videoHeight;
+    var rctx = raw.getContext('2d'); rctx.drawImage(vid, 0, 0);
+    var map = source(turn, mirror), N = 16, total = 0;
+    for (var i = 0; i < N; i++) for (var j = 0; j < N; j++){
+      var u = (i + 0.5) / N, v = (j + 0.5) / N;
+      var a = sample(ctx, cv.width, cv.height, u, v);
+      var m = map(crop ? crop.x + u * crop.w : u, crop ? crop.y + v * crop.h : v);
+      var b = sample(rctx, raw.width, raw.height, m[0], m[1]);
+      total += (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 3;
+    }
+    return total / (N * N);
+  }
+  /* which of the eight it is closest to, and how far that is from the next closest */
+  function best(crop){
+    var all = [];
+    [0, 90, 180, 270].forEach(function(t){ [false, true].forEach(function(m){
+      all.push({ turn: t, mirror: m, d: distance(t, m, crop) });
+    }); });
+    all.sort(function(a, b){ return a.d - b.d; });
+    return { turn: all[0].turn, mirror: all[0].mirror, d: all[0].d, next: all[1].d };
+  }
+  function shape(){
+    var c = document.querySelector('.clip-editor canvas');
+    return { w: c.width, h: c.height, cssW: parseFloat(c.style.width), cssH: parseFloat(c.style.height) };
+  }
+  return { distance: distance, best: best, shape: shape };
+})(); 0`;
+
 const ffCalls = () => (fs.existsSync(FFLOG)
   ? fs.readFileSync(FFLOG, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse).filter((c) => c.argv[0] !== '-version')
   : []);
@@ -153,15 +214,30 @@ app.whenReady().then(() => {
         control: !document.getElementById('clip-control').classList.contains('hidden'),
         add: !document.getElementById('clip-add-btn').classList.contains('hidden'),
         make: !document.getElementById('clip-make-btn').classList.contains('hidden'),
-        download: !document.getElementById('clip-download-btn').classList.contains('hidden'),
+        download: !document.getElementById('clips-yt').classList.contains('hidden'),
+        list: !document.getElementById('clips-list').classList.contains('hidden') &&
+              !document.getElementById('clips-bar').classList.contains('hidden'),
+        inTab: !!document.querySelector('#pane-clips #clip-control'),
+        oldBar: !!document.querySelector('.controls-bar'),
         share: !document.getElementById('share-clip-btn').classList.contains('hidden'),
         duration: document.getElementById('time-display').textContent
       })`);
       check('a video file shows the Clips tab and the in/out controls', ui.tab && ui.control, JSON.stringify(ui));
+      check('the controls are in the Clips tab, not in a bar of their own over the player', ui.inTab && !ui.oldBar, JSON.stringify(ui));
       check('Notes is the tab it opens on', ui.notesSelected, JSON.stringify(ui));
       check('the button adds a clip; it does not make a clip session or offer a download',
             ui.add && !ui.make && !ui.download && !ui.share, JSON.stringify(ui));
+      check('and the list of clips and what to do with them are there', ui.list, JSON.stringify(ui));
       check('the video loaded and has its five seconds', /\/ 0:05$/.test(ui.duration), ui.duration);
+
+      /* I and O work from the Notes tab, and say what they did where the person is looking */
+      await seekTo(win, 0.5);
+      await key(win, 'i');
+      const told = await run(win, `({ notice: document.getElementById('status').textContent,
+        tab: document.getElementById('tab-notes').classList.contains('selected') })`);
+      check('pressing I over the Notes tab says where the clip starts, and what to do next',
+            told.tab && /Clip starts at 0:00 — press O where it ends/.test(told.notice), JSON.stringify(told));
+      await run(win, `document.getElementById('clip-reset-btn').click()`);
 
       /* ---------- mark and add, with the keyboard ---------- */
       await seekTo(win, 1);
@@ -221,6 +297,29 @@ app.whenReady().then(() => {
       let rows = await rowsOf(win);
       check('two clips, in the order of the video', rows.length === 2 && rows[0].name === 'Amy' && rows[1].name === 'Ben', JSON.stringify(rows));
       check('with their times shown', rows[0].range === '0:01 – 0:03 · 2s' && rows[1].range === '0:03 – 0:04 · 1s', JSON.stringify(rows));
+
+      /* the strip draws each clip where it is and as wide as it is long. A short one used to be
+         stretched to a fifth of the strip and ran off its end; the marks being made right now
+         are drawn by the same code, so a short pending one stands in for it without adding a
+         clip. */
+      await seekTo(win, 4.6);
+      await run(win, `document.getElementById('clip-in-btn').click()`);
+      await seekTo(win, 4.8);
+      await run(win, `document.getElementById('clip-out-btn').click()`);
+      const geo = await run(win, `(function(){
+        var d = document.getElementById('video').duration;
+        return { d: d, bars: Array.from(document.querySelectorAll('.mark-range')).map(function(b){
+          return { pending: b.classList.contains('pending'), left: parseFloat(b.style.left), width: parseFloat(b.style.width) };
+        }) };
+      })()`);
+      const want = (a, b) => ({ left: a / geo.d * 100, width: (b - a) / geo.d * 100 });
+      const near = (bar, w) => Math.abs(bar.left - w.left) < 0.3 && Math.abs(bar.width - w.width) < 0.3;
+      const solid = geo.bars.filter((b) => !b.pending), pend = geo.bars.filter((b) => b.pending);
+      check('each clip is drawn on the strip where it is, as wide as it is long',
+            solid.length === 2 && near(solid[0], want(1, 3)) && near(solid[1], want(3.5, 4.5)), JSON.stringify(geo));
+      check('and a short one is not stretched, nor does it run past the end',
+            pend.length === 1 && near(pend[0], want(4.6, 4.8)) && pend[0].left + pend[0].width <= 100, JSON.stringify(geo));
+      await run(win, `document.getElementById('clip-reset-btn').click()`);
 
       /* ---------- it all comes back after a reload ---------- */
       await reopen(win);
@@ -300,18 +399,257 @@ app.whenReady().then(() => {
       await reopen(win);
       check('and is remembered', await run(win, `document.getElementById('tab-clips').click(), document.getElementById('clips-quick').checked`));
 
+      /* ---------- editing a clip ---------- */
+      await run(win, `window.__errs = []; window.addEventListener('error', function(e){ window.__errs.push(String(e.message)); }); 0`);
+      await run(win, `document.getElementById('tab-clips').click()`);
+      await run(win, `(function(){ var q = document.getElementById('clips-quick'); if (q.checked) q.click(); })()`);
+      await run(win, PROBE);
+      const toolBtn = (name, row) => `document.querySelectorAll('#clips-list .clip-row')[${row}].querySelector('[data-tool="${name}"]')`;
+      const press = async (row, name) => {
+        const done = await run(win, `(function(){ var b = ${toolBtn(name, row)}; if (b && !b.disabled) b.click(); return !!b && !b.disabled; })()`);
+        await wait(450);
+        return done;
+      };
+      const clipsOnDisk = async () => (JSON.parse(await run(win, `window.storage.get(${JSON.stringify('vnotes:clips:' + KEY)}).then(function(r){ return r && r.value; })`) || '{}').clips || []);
+      const clipNamed = async (n) => (await clipsOnDisk()).filter((c) => c.name === n)[0];
+      const tagsOf = (row) => run(win, `[].slice.call(document.querySelectorAll('#clips-list .clip-row')[${row}].querySelectorAll('.clip-edits .tag')).map(function(t){ return t.textContent; })`);
+      /* a pointer dragged across the preview, as a hand would */
+      const drag = (fromU, fromV, toU, toV) => run(win, `(function(){
+        var cv = document.querySelector('.clip-editor canvas'), r = cv.getBoundingClientRect();
+        function fire(type, u, v){
+          cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, button: 0,
+            clientX: r.left + u * r.width, clientY: r.top + v * r.height }));
+        }
+        fire('pointermove', ${fromU}, ${fromV}); fire('pointerdown', ${fromU}, ${fromV});
+        for (var i = 1; i <= 6; i++) fire('pointermove', ${fromU} + (${toU} - ${fromU}) * i / 6, ${fromV} + (${toV} - ${fromV}) * i / 6);
+        fire('pointerup', ${toU}, ${toV});
+        return true;
+      })()`).then(() => wait(450));
+      const looks = async (name, turn, mirror, crop) => {
+        const s = await run(win, `window.__probe.best(${JSON.stringify(crop || null)})`);
+        check(name, s.turn === turn && s.mirror === mirror && s.d < 14 && s.next - s.d > 5, JSON.stringify(s));
+        return s;
+      };
+
+      await seekTo(win, 0.6);
+      rows = await rowsOf(win);
+      const amyAt = rows.map((r) => r.name).indexOf('Amy');
+      const benAt = rows.map((r) => r.name).indexOf('Ben');
+      check('there are clips to edit', amyAt >= 0 && benAt >= 0, JSON.stringify(rows));
+      check('every clip has an Edit button, and no editor is open until one is asked for',
+            await run(win, `[].slice.call(document.querySelectorAll('#clips-list .clip-row')).every(function(r){
+              var b = r.querySelector('[data-tool="open"]'); return b && b.textContent === 'Edit' && !b.disabled; })`) &&
+            (await run(win, `document.querySelectorAll('.clip-editor').length`)) === 0);
+
+      await press(amyAt, 'open');
+      const opened = await run(win, `({ editors: document.querySelectorAll('.clip-editor').length,
+        label: document.querySelectorAll('#clips-list .clip-row')[${amyAt}].querySelector('[data-tool="open"]').textContent,
+        inRow: !!document.querySelectorAll('#clips-list .clip-row')[${amyAt}].querySelector('.clip-editor canvas'),
+        t: document.getElementById('video').currentTime,
+        summary: document.querySelector('.clip-editor .ed-summary').textContent })`);
+      check('Edit opens the editor in that clip\'s row, and the button becomes Done', opened.editors === 1 && opened.inRow && opened.label === 'Done', JSON.stringify(opened));
+      check('the video goes to the clip\'s first moment, so the preview shows the clip', Math.abs(opened.t - 1) < 0.15, String(opened.t));
+      check('with nothing changed, it says so', /Nothing changed/.test(opened.summary), opened.summary);
+      check('the hint under the list steps aside while an editor is open, to leave room for it',
+            await run(win, `document.getElementById('clips-hint').classList.contains('hidden')`));
+      const flat = await run(win, `window.__probe.shape()`);
+      check('the preview is drawn at the video\'s own shape', flat.cssW > flat.cssH && Math.abs(flat.cssW / flat.cssH - 320 / 240) < 0.03, JSON.stringify(flat));
+      await looks('and shows the video\'s own picture', 0, false);
+
+      await press(amyAt, 'mirror');
+      await looks('Mirror swaps left and right', 0, true);
+      await press(amyAt, 'mirror');
+      await looks('pressed again, it puts them back', 0, false);
+      check('and nothing is left stored for a clip with nothing done to it', !(await clipNamed('Amy')).edit, JSON.stringify(await clipNamed('Amy')));
+      await press(amyAt, 'flip');
+      await looks('Flip swaps top and bottom', 180, true);
+      await press(amyAt, 'flip');
+      await looks('and back', 0, false);
+      await press(amyAt, 'right');
+      await looks('Turn right is a quarter turn clockwise', 90, false);
+      const turned = await run(win, `window.__probe.shape()`);
+      check('and the preview is then tall, as the picture is', turned.cssH > turned.cssW && Math.abs(turned.cssW / turned.cssH - 240 / 320) < 0.03, JSON.stringify(turned));
+      await press(amyAt, 'left');
+      await looks('Turn left undoes it', 0, false);
+      await press(amyAt, 'left');
+      await looks('and again goes the other way, a quarter turn anticlockwise', 270, false);
+      await press(amyAt, 'right');
+      await looks('back to how it was filmed', 0, false);
+
+      /* what the buttons do is relative to what is on screen: turn, then mirror what is seen */
+      await press(amyAt, 'right');
+      await press(amyAt, 'mirror');
+      await looks('mirroring a turned picture mirrors what is seen', 90, true);
+      let amy = await clipNamed('Amy');
+      check('and that is saved on the clip, as it is described', amy.edit && amy.edit.turn === 90 && amy.edit.mirror === true &&
+            Object.keys(amy.edit).length === 2, JSON.stringify(amy));
+
+      /* ---------- cropping ---------- */
+      await press(amyAt, 'crop');
+      amy = await clipNamed('Amy');
+      check('Crop starts with a box over most of the picture', amy.edit.crop && Math.abs(amy.edit.crop.x - 0.1) < 1e-6 && Math.abs(amy.edit.crop.w - 0.8) < 1e-6, JSON.stringify(amy.edit));
+      const boxing = await run(win, `({ shape: window.__probe.shape(), shapes: document.querySelectorAll('.clip-editor [data-tool^="shape-"]').length,
+        label: document.querySelector('.clip-editor [data-tool="crop"]').textContent })`);
+      check('while it is on, the whole picture is shown to point at', Math.abs(boxing.shape.cssW / boxing.shape.cssH - 240 / 320) < 0.03 && boxing.label === 'Done cropping', JSON.stringify(boxing));
+      check('with the shapes a box can be held to', boxing.shapes === 6, JSON.stringify(boxing));
+      await press(amyAt, 'shape-1:1');
+      amy = await clipNamed('Amy');
+      let ratio = (amy.edit.crop.w * 240) / (amy.edit.crop.h * 320);
+      check('1:1 makes the box square, in pixels of the turned picture', Math.abs(ratio - 1) < 0.02, JSON.stringify(amy.edit.crop) + ' ' + ratio);
+      const square = amy.edit.crop;
+      await press(amyAt, 'crop');
+      const kept = await run(win, `window.__probe.shape()`);
+      check('Done cropping shows just the part kept - a square', Math.abs(kept.cssW / kept.cssH - 1) < 0.03, JSON.stringify(kept));
+      await looks('and it is that part of the picture, turned and mirrored as it was', 90, true, square);
+
+      await press(amyAt, 'crop');
+      await drag(square.x + square.w / 2, square.y + square.h / 2, square.x + square.w / 2 + 0.04, square.y + square.h / 2 - 0.03);
+      amy = await clipNamed('Amy');
+      /* the largest square in a portrait picture is as wide as the picture, so it can only slide up
+         and down: the sideways part of the drag has nowhere to go, and the box never leaves the picture */
+      check('dragging inside the box moves it, keeps its size, and never lets it off the picture',
+            Math.abs(amy.edit.crop.x - square.x) < 1e-6 && Math.abs(amy.edit.crop.y - (square.y - 0.03)) < 0.012 &&
+            Math.abs(amy.edit.crop.w - square.w) < 1e-6 && Math.abs(amy.edit.crop.h - square.h) < 1e-6 &&
+            amy.edit.crop.x >= 0 && amy.edit.crop.x + amy.edit.crop.w <= 1 + 1e-9,
+            JSON.stringify({ was: square, now: amy.edit.crop }));
+      const moved = amy.edit.crop;
+      await drag(moved.x + moved.w, moved.y + moved.h, moved.x + moved.w - 0.1, moved.y + moved.h - 0.05);
+      amy = await clipNamed('Amy');
+      ratio = (amy.edit.crop.w * 240) / (amy.edit.crop.h * 320);
+      check('dragging a corner resizes it, and a held shape stays square',
+            amy.edit.crop.w < moved.w - 0.05 && Math.abs(ratio - 1) < 0.02 &&
+            Math.abs(amy.edit.crop.x - moved.x) < 1e-6 && Math.abs(amy.edit.crop.y - moved.y) < 1e-6,
+            JSON.stringify({ was: moved, now: amy.edit.crop, ratio: ratio }));
+      await press(amyAt, 'shape-free');
+      const freed = (await clipNamed('Amy')).edit.crop;
+      await drag(freed.x + freed.w, freed.y + freed.h / 2, freed.x + freed.w - 0.12, freed.y + freed.h / 2);
+      amy = await clipNamed('Amy');
+      check('with the shape free, an edge moves on its own',
+            amy.edit.crop.w < freed.w - 0.06 && Math.abs(amy.edit.crop.h - freed.h) < 1e-6, JSON.stringify({ was: freed, now: amy.edit.crop }));
+      await drag(0.01, 0.01, 0.2, 0.2);
+      check('and dragging outside the box does nothing', JSON.stringify((await clipNamed('Amy')).edit.crop) === JSON.stringify(amy.edit.crop));
+      const kept2 = amy.edit.crop;
+      await press(amyAt, 'crop');
+      await looks('the crop stays on the same part of the picture', 90, true, kept2);
+
+      /* ---------- speed and sound ---------- */
+      await press(amyAt, 'speed-0.5');
+      amy = await clipNamed('Amy');
+      check('a speed is saved', amy.edit.speed === 0.5, JSON.stringify(amy.edit));
+      check('and the one in use is marked', await run(win, `document.querySelector('.clip-editor [data-tool="speed-0.5"]').classList.contains('selected') &&
+        !document.querySelector('.clip-editor [data-tool="speed-1"]').classList.contains('selected')`));
+      await press(amyAt, 'mute');
+      check('Remove the sound is saved', (await clipNamed('Amy')).edit.mute === true);
+      await press(amyAt, 'mute');
+      check('and unticked, taken away again, not left as false', (await clipNamed('Amy')).edit.mute === undefined, JSON.stringify((await clipNamed('Amy')).edit));
+      const said = await run(win, `document.querySelector('.clip-editor .ed-summary').textContent`);
+      check('the editor says what has been done, in words', said === 'Mirrored, turned right · Cropped · 0.5× speed', said);
+      check('and that speed and sound are in the file, not the preview', await run(win, `/Speed and sound are in the saved file/.test(document.querySelector('.clip-editor').textContent)`));
+
+      /* Done closes it, and the row keeps a short account */
+      await press(amyAt, 'open');
+      const closed = await run(win, `({ editors: document.querySelectorAll('.clip-editor').length,
+        label: document.querySelectorAll('#clips-list .clip-row')[${amyAt}].querySelector('[data-tool="open"]').textContent })`);
+      check('Done closes the editor', closed.editors === 0 && closed.label === 'Edit', JSON.stringify(closed));
+      check('and the hint comes back', await run(win, `!document.getElementById('clips-hint').classList.contains('hidden') &&
+        document.getElementById('clips-hint').textContent.length > 20`));
+      const tags = await tagsOf(amyAt);
+      check('and the row says what was done to the clip', JSON.stringify(tags) === JSON.stringify(['Mirrored, turned right', 'Cropped', '0.5× speed']), JSON.stringify(tags));
+      rows = await rowsOf(win);
+      check('a clip that had been saved says that it has changed since', /Changed since saved/.test(rows[amyAt].state), JSON.stringify(rows[amyAt]));
+
+      /* ---------- the saved file is made from the same description ---------- */
+      await clickRowButton(win, amyAt, 'Export');
+      const amySaved = await waitFor(win, `/Saved/.test(document.querySelectorAll('#clips-list .clip-row')[${amyAt}].querySelector('.clip-state').textContent)`, 10000);
+      check('exporting an edited clip works', amySaved, JSON.stringify(await rowsOf(win)));
+      const ex = ffCalls().pop();
+      const vf = ex && ex.argv[ex.argv.indexOf('-vf') + 1];
+      check('ffmpeg is told to turn, then mirror, then crop, then change the speed, in that order',
+            /^transpose=1,hflip,crop=w=trunc\(iw\*[\d.]+\/2\)\*2:h=trunc\(ih\*[\d.]+\/2\)\*2:x=trunc\(iw\*[\d.]+\/2\)\*2:y=trunc\(ih\*[\d.]+\/2\)\*2,scale=trunc\(iw\/2\)\*2:trunc\(ih\/2\)\*2,setpts=PTS\/0\.5$/.test(vf || ''), vf);
+      check('with the sound slowed to match, and the crop as drawn',
+            ex.argv[ex.argv.indexOf('-af') + 1] === 'atempo=0.5' &&
+            vf.indexOf('iw*' + kept2.w + '/2') > 0 && vf.indexOf('x=trunc(iw*' + kept2.x + '/2)') > 0, JSON.stringify(ex.argv));
+      check('and for the stretch of video it was cut from, as before',
+            ex.argv[ex.argv.indexOf('-ss') + 1] === '1.000' && Math.abs(parseFloat(ex.argv[ex.argv.indexOf('-t') + 1]) - 2.4) < 0.1, JSON.stringify(ex.argv));
+      rows = await rowsOf(win);
+      check('afterwards it is saved, as that edit', /Saved/.test(rows[amyAt].state) && !/Changed/.test(rows[amyAt].state), JSON.stringify(rows[amyAt]));
+
+      /* a clip with only some things done, and the buttons that take them back */
+      await press(benAt, 'open');
+      await press(benAt, 'flip');
+      await press(benAt, 'mute');
+      await press(benAt, 'crop');
+      check('Crop on a clip with other edits adds the crop to them', (await clipNamed('Ben')).edit.crop && (await clipNamed('Ben')).edit.mute === true);
+      await press(benAt, 'clearcrop');
+      let benNow = await clipNamed('Ben');
+      check('Clear takes the crop away and leaves the rest', benNow.edit && !benNow.edit.crop && benNow.edit.mute === true && benNow.edit.turn === 180 && benNow.edit.mirror === true, JSON.stringify(benNow.edit));
+      await press(benAt, 'reset');
+      benNow = await clipNamed('Ben');
+      check('Reset takes everything away, and nothing is stored but the clip', !benNow.edit && /Nothing changed/.test(await run(win, `document.querySelector('.clip-editor .ed-summary').textContent`)), JSON.stringify(benNow));
+      check('and then there is nothing to reset', await run(win, `document.querySelector('.clip-editor [data-tool="reset"]').disabled`));
+      await press(benAt, 'flip');
+      await press(benAt, 'mute');
+      await press(benAt, 'open');
+      await clickRowButton(win, benAt, 'Export');
+      await waitFor(win, `/Saved/.test(document.querySelectorAll('#clips-list .clip-row')[${benAt}].querySelector('.clip-state').textContent)`, 10000);
+      const exBen = ffCalls().pop();
+      const vfBen = exBen && exBen.argv[exBen.argv.indexOf('-vf') + 1];
+      check('a flipped clip is given a vertical flip, nothing more', vfBen === 'vflip,scale=trunc(iw/2)*2:trunc(ih/2)*2', vfBen);
+      check('and a muted one has no sound taken from the video at all',
+            exBen.argv.indexOf('-af') < 0 && exBen.argv.indexOf('-c:a') < 0 && exBen.argv.indexOf('0:a:0?') < 0, JSON.stringify(exBen.argv));
+
+      /* quick cut cannot do any of this, and the window says so rather than doing it wrong */
+      await run(win, `document.getElementById('clips-quick').click()`);
+      await clickRowButton(win, amyAt, 'Again');
+      await waitFor(win, `!document.querySelector('#clips-list .clip-bar') && /Saved/.test(document.querySelectorAll('#clips-list .clip-row')[${amyAt}].querySelector('.clip-state').textContent)`, 10000);
+      const exQuick = ffCalls().pop();
+      check('a quick cut of an edited clip is still re-encoded, with its edit', exQuick.argv.indexOf('libx264') >= 0 && exQuick.argv.indexOf('copy') < 0 &&
+            /^transpose=1,hflip,crop=/.test(exQuick.argv[exQuick.argv.indexOf('-vf') + 1]), JSON.stringify(exQuick.argv));
+      await run(win, `document.getElementById('clips-quick').click()`);
+
+      /* ---------- it all comes back ---------- */
+      const errsBefore = await run(win, `window.__errs`);
+      check('the page raised no errors while editing', errsBefore.length === 0, JSON.stringify(errsBefore));
+      await reopen(win);
+      await run(win, `window.__errs = []; window.addEventListener('error', function(e){ window.__errs.push(String(e.message)); }); 0`);
+      await run(win, `document.getElementById('tab-clips').click()`);
+      rows = await rowsOf(win);
+      check('after a reload the edits are on the clips', JSON.stringify(await tagsOf(rows.map((r) => r.name).indexOf('Amy'))) === JSON.stringify(['Mirrored, turned right', 'Cropped', '0.5× speed']) &&
+            JSON.stringify(await tagsOf(rows.map((r) => r.name).indexOf('Ben'))) === JSON.stringify(['Flipped', 'No sound']), JSON.stringify(rows));
+      check('and a clip saved with its edits still knows its file is its own', rows.every((r) => /Saved/.test(r.state) && !/Changed/.test(r.state)), JSON.stringify(rows));
+      check('with no editor open until asked', (await run(win, `document.querySelectorAll('.clip-editor').length`)) === 0);
+
+      /* turning the whole session changes the picture every saved file was made from */
+      await run(win, `document.getElementById('rotate-btn').click()`);
+      await wait(400);
+      rows = await rowsOf(win);
+      check('turning the session says that the saved files were made with it the other way', rows.every((r) => /Changed since saved/.test(r.state)), JSON.stringify(rows));
+      check('and warns that a crop was drawn on the picture as it was', /crop is drawn on the picture/.test(await run(win, `document.getElementById('status').textContent`)), await run(win, `document.getElementById('status').textContent`));
+      await run(win, `document.getElementById('rotate-btn').click(); document.getElementById('rotate-btn').click(); document.getElementById('rotate-btn').click()`);
+      await wait(400);
+      rows = await rowsOf(win);
+      check('turned all the way round, they are the right ones again', rows.every((r) => /Saved/.test(r.state) && !/Changed/.test(r.state)), JSON.stringify(rows));
+      const errsSoFar = await run(win, `window.__errs`);
+      check('nor after a reload, turning the session round', errsSoFar.length === 0, JSON.stringify(errsSoFar));
+
       /* ---------- a second coach in the same vault ---------- */
       const other = new FolderStore(vault, 'sam-9z9z');
       const ckey = 'vnotes:clips:' + KEY;
       await run(win, `document.getElementById('tab-clips').click()`);
-      other.set(ckey, JSON.stringify({ clips: [{ id: 'sam-1', name: 'Cat', start: 0.5, end: 0.9 }] }));
+      other.set(ckey, JSON.stringify({ clips: [{ id: 'sam-1', name: 'Cat', start: 0.5, end: 0.9, edit: { mirror: true, speed: 0.5 } }] }));
       await reopen(win);
       await run(win, `document.getElementById('tab-clips').click()`);
       rows = await rowsOf(win);
       check('another coach\'s clip appears with nothing imported', rows.some((r) => r.name === 'Cat'), JSON.stringify(rows));
+      check('with what she did to it, shown on it', JSON.stringify(await tagsOf(rows.map((r) => r.name).indexOf('Cat'))) === JSON.stringify(['Mirrored', '0.5× speed']),
+            JSON.stringify(await tagsOf(rows.map((r) => r.name).indexOf('Cat'))));
 
-      /* while this window stays open, she deletes one of hers and adds another... */
-      other.set(ckey, JSON.stringify({ clips: [{ id: 'sam-2', name: 'Dan', start: 4.6, end: 4.9 }], removed: { clips: ['sam-1'] } }));
+      /* while this window stays open, she deletes one of hers and adds another - one with
+         an edit that this version cannot make sense of... */
+      const junkEdit = { turn: 'sideways', crop: 7, speed: 'slow', mute: 'yes', somethingNew: { a: 1 } };
+      other.set(ckey, JSON.stringify({ clips: [{ id: 'sam-2', name: 'Dan', start: 4.6, end: 4.9, edit: junkEdit }], removed: { clips: ['sam-1'] } }));
+      const samFile = () => sessionFiles().filter((n) => /^clips\./.test(n) && n !== clipsFile)[0];
+      const samBefore = sha(path.join(sessionDir, samFile()));
       /* ...and this one renames a clip of its own, from a list that is now out of date */
       await typeName(win, 1, 'Amy S');
       await wait(700);
@@ -320,16 +658,21 @@ app.whenReady().then(() => {
       check('renaming here does not delete what she added meanwhile', names.indexOf('Dan') >= 0, names.join(', '));
       check('nor bring back what she deleted', names.indexOf('Cat') < 0, names.join(', '));
       check('and the rename itself landed', names.indexOf('Amy S') >= 0 && names.indexOf('Ben') >= 0, names.join(', '));
+      check('the renamed clip kept everything done to it', JSON.stringify((after.clips.filter((c) => c.name === 'Amy S')[0] || {}).edit) ===
+            JSON.stringify((await clipNamed('Amy S')).edit) && !!(await clipNamed('Amy S')).edit.crop, JSON.stringify(after.clips));
+      check('her file was not touched by any of it', sha(path.join(sessionDir, samFile())) === samBefore);
+      check('an edit this version cannot read is left exactly as she wrote it',
+            JSON.stringify(after.clips.filter((c) => c.name === 'Dan')[0].edit) === JSON.stringify(junkEdit), JSON.stringify(after.clips));
 
       /* ---------- removing a clip ---------- */
       /* Ben was made here and has a file saved from him */
       await sayYes(win);
       const beforeRemoval = await rowsOf(win);
-      const benAt = beforeRemoval.map((r) => r.name).indexOf('Ben');
-      await run(win, `document.querySelectorAll('#clips-list .clip-del')[${benAt}].click()`);
+      const benRowAt = beforeRemoval.map((r) => r.name).indexOf('Ben');
+      await run(win, `document.querySelectorAll('#clips-list .clip-del')[${benRowAt}].click()`);
       await wait(600);
       rows = await rowsOf(win);
-      check('removing a clip takes it off the list', benAt >= 0 && rows.length === beforeRemoval.length - 1 && !rows.some((r) => r.name === 'Ben'), JSON.stringify(rows));
+      check('removing a clip takes it off the list', benRowAt >= 0 && rows.length === beforeRemoval.length - 1 && !rows.some((r) => r.name === 'Ben'), JSON.stringify(rows));
       check('but never deletes a file that was saved from it', fs.existsSync(path.join(OUT, 'Clips', 'A session', 'Ben.mp4')) && fs.existsSync(amyFile));
       await reopen(win);
       await run(win, `document.getElementById('tab-clips').click()`);
@@ -337,6 +680,10 @@ app.whenReady().then(() => {
          and the clip she deleted is not */
       const reloadedNames = (await rowsOf(win)).map((r) => r.name).sort().join('|');
       check('after a reload it stays removed, and the other coach\'s current clips are there', reloadedNames === 'Amy S|Dan', reloadedNames);
+      const reloaded = (await rowsOf(win)).map((r) => r.name);
+      check('her clip with an edit this version cannot read shows no edit, and is otherwise an ordinary clip',
+            (await tagsOf(reloaded.indexOf('Dan'))).length === 0 &&
+            (await run(win, `document.querySelectorAll('#clips-list .clip-row')[${reloaded.indexOf('Dan')}].querySelector('.clip-range-text').textContent`)) === '0:04 – 0:04 · 1s');
 
       /* ---------- backup and restore: only ever adds ---------- */
       await run(win, `(function(){
@@ -351,6 +698,11 @@ app.whenReady().then(() => {
       const backedUp = Object.keys(backup.clips || {}).reduce((n, k) => n + backup.clips[k].length, 0);
       check('a backup carries the clips', backedUp === (await rowsOf(win)).length && backedUp >= 2, JSON.stringify(backup.clips));
       check('and the notes beside them', Object.keys(backup.videos || {}).length === 1);
+      const backedClips = [].concat.apply([], Object.keys(backup.clips || {}).map((k) => backup.clips[k]));
+      const amyBacked = backedClips.filter((c) => c.name === 'Amy S')[0];
+      check('and what was done to each, so a restored clip is the one that was saved',
+            amyBacked && amyBacked.edit && amyBacked.edit.turn === 90 && amyBacked.edit.mirror === true && amyBacked.edit.speed === 0.5 &&
+            amyBacked.edit.crop && amyBacked.edit.crop.w > 0, JSON.stringify(amyBacked));
 
       /* remove one more here, then restore the backup: it comes back, nothing else changes */
       const countBefore = (await rowsOf(win)).length;
@@ -370,6 +722,8 @@ app.whenReady().then(() => {
       const restoredRows = await rowsOf(win);
       check('restoring brings the removed clip back', restoredRows.length === countBefore, JSON.stringify(restoredRows));
       check('and leaves the others exactly as they were', restoredRows.map((r) => r.name).sort().join('|') === keepNames, restoredRows.map((r) => r.name).join('|'));
+      check('the clip that came back has its edits', JSON.stringify(await tagsOf(restoredRows.map((r) => r.name).indexOf('Amy S'))) ===
+            JSON.stringify(['Mirrored, turned right', 'Cropped', '0.5× speed']), JSON.stringify(await tagsOf(restoredRows.map((r) => r.name).indexOf('Amy S'))));
 
       /* restoring the same backup twice adds nothing */
       const filesBefore = sessionFiles().map((n) => n + ':' + sha(path.join(sessionDir, n))).join('|');
