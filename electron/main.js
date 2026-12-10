@@ -39,7 +39,7 @@ function createWindow(){
     height: 900,
     minWidth: 900,
     minHeight: 560,
-    backgroundColor: '#120d1f',
+    backgroundColor: '#171326',
     title: 'Video Notes',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

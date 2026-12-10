@@ -339,16 +339,19 @@ each other.
 
 **Look** — eight themes on the home screen, including MS-DOS phosphor green, an amber CRT,
 Windows 95 grey with proper bevels, Game Boy olive, blueprint, paper for daylight and
-vaporwave. The pen colours are deliberately left alone by all of them: those are your
-content, not decoration.
+vaporwave. The default, Neo retro, is kept calm for long reviews: a soft indigo ground, a
+rose and an aqua accent a quarter to a third less vivid than the neon it started as, off-white
+text and faint glows, with every pair of text and ground well past the contrast a reader
+needs (`electron/themetest.js` holds it there). The pen colours are deliberately left alone
+by all of them: those are your content, not decoration.
 
 ---
 
 ## Development
 
 ```bash
-npm test                          # store, shared records, downloader, clip export and the
-                                  # tool fetcher, headless and offline
+npm test                          # store, shared records, downloader, clip edits and export,
+                                  # the default look and the tool fetcher, headless and offline
 npx electron electron/smoke.js       # launches the real window and checks it
 npx electron electron/commenttest.js # names, threads and merging, in the real window
 npx electron electron/clipstest.js   # the Clips tab and its editor, ffmpeg replaced by a stand-in

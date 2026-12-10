@@ -20,6 +20,13 @@
 
   var $ = function(id){ return document.getElementById(id); };
 
+  /* A colour of the look in use, for the few things drawn on a canvas, which cannot use the
+     stylesheet's variables directly. The fallback is the default look's colour. */
+  function themeColor(name, fallback){
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+    return (v && v.trim()) || fallback;
+  }
+
   var video = $('video'), ytHolder = $('yt-holder');
   var canvas = $('draw-canvas'), ctx = canvas.getContext('2d');
   var frameBuf = document.createElement('canvas'), fctx = frameBuf.getContext('2d');
@@ -75,7 +82,7 @@
 
   /* name, label, and the three colours the swatch shows */
   var THEMES = [
-    { id:'',          name:'Neo retro',  swatch:['#120d1f','#ff4d9d','#3ce8e0'] },
+    { id:'',          name:'Neo retro',  swatch:['#171326','#e8689f','#6fcfc8'] },
     { id:'dos',       name:'MS-DOS',     swatch:['#000000','#33ff33','#1f7a1f'] },
     { id:'win95',     name:'Windows 95', swatch:['#008080','#c0c0c0','#000080'] },
     { id:'amber',     name:'Amber CRT',  swatch:['#0d0700','#ffb000','#7a4a11'] },
@@ -1708,7 +1715,9 @@
     if (activeShape) drawShape(ctx, activeShape);
   }
 
-  /* Strokes on a flat card, for the notes list when there is no frame to capture. */
+  /* Strokes on a flat card, for the notes list when there is no frame to capture. The card
+     is saved inside the note and seen by the other coaches, so its dark ground is fixed, as
+     the pen colours are: it does not follow the look this machine happens to be using. */
   function shapesThumb(list, w, h){
     var c = document.createElement('canvas');
     c.width = w; c.height = h;
@@ -1945,11 +1954,11 @@
     var y = canvas.height - ih - Math.round(canvas.height * 0.03);
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = 12;
-    ctx.fillStyle = '#150f28';
+    ctx.fillStyle = themeColor('--field', '#191429');
     ctx.fillRect(x - 3, y - 3, iw + 6, ih + 6);
     ctx.restore();
     ctx.drawImage(img, x, y, iw, ih);
-    ctx.strokeStyle = '#ff4d9d';
+    ctx.strokeStyle = themeColor('--accent', '#e8689f');
     ctx.lineWidth = 2;
     ctx.strokeRect(x - 2, y - 2, iw + 4, ih + 4);
   }
@@ -3962,7 +3971,7 @@
   function paintCropBox(ctx, cv, c, dpr){
     var b = currentBox(c), W = cv.width, H = cv.height;
     var x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
-    var accent = (getComputedStyle(cv).getPropertyValue('--accent-2') || '').trim() || '#3ce8e0';
+    var accent = themeColor('--accent-2', '#6fcfc8');
     ctx.fillStyle = 'rgba(0,0,0,.6)';
     ctx.fillRect(0, 0, W, y);
     ctx.fillRect(0, y + h, W, H - y - h);
