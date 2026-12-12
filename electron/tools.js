@@ -72,7 +72,8 @@ class Tools {
     if (this.override) out.push(this.override);
     if (this.userData) out.push(path.join(this.userData, 'tools'));
     if (this.resources) out.push(path.join(this.resources, 'tools'));
-    out.push(path.join(ROOT, 'build', 'tools'));
+    /* the project's own copy, for running from source - never a shipped app's */
+    if (!this.packaged) out.push(path.join(ROOT, 'build', 'tools'));
     return out;
   }
 
