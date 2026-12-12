@@ -51,6 +51,8 @@ function main(){
     moved.push(rule.dir + '/' + entry.name);
   }
 
+  reportTools();
+
   if (!moved.length){
     console.log('dist: nothing to sort (already sorted?)');
     return;
@@ -59,6 +61,20 @@ function main(){
   for (const m of moved) console.log('  ' + m);
   console.log('\nTo share these, tag a version - the release workflow builds and');
   console.log('publishes them. See "Releasing" in README.md.');
+}
+
+/* An app built without the video tools looks identical until somebody tries to download
+   or cut a clip, so say plainly what this build carries. The release workflow fails on
+   the same thing; here it is only said, since a build without them can be on purpose. */
+function reportTools(){
+  const dir = path.join(DIST, 'win-unpacked', 'resources', 'tools');
+  if (!fs.existsSync(path.join(DIST, 'win-unpacked'))) return;
+  const missing = ['yt-dlp.exe', 'qjs.exe', 'ffmpeg.exe'].filter((f) => !fs.existsSync(path.join(dir, f)));
+  if (!missing.length){ console.log('video tools: bundled (yt-dlp, QuickJS, ffmpeg)'); return; }
+  console.log('');
+  console.log('!! This build has NO ' + missing.join(', ') + ': downloading and cutting clips will');
+  console.log('!! say the tools are not installed. Run `npm run tools`, then build again.');
+  console.log('');
 }
 
 main();

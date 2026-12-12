@@ -293,7 +293,13 @@ says so and offers to point at its new location — your notes reattach either w
 Folders nest, and they are real folders: grouping a session moves its folder inside the
 `Notes` tree, so what you see on the home screen is what you see in Explorer.
 
-**Downloading a YouTube video** — paste its link in **+ New session** and click
+**The video editor** — the **Video editor** tab beside **Home** is where you download and
+edit. Paste a YouTube link and click **Download…**, open a video file, or pick one of your
+videos from the list; it opens with the clip tools as the whole side panel and the note-taking
+put away. Clips belong to the video, so the same clips are in its **Clips** tab when you take
+notes on it, and **Notes** at the top switches back.
+
+**Downloading a YouTube video** — paste its link in the **Video editor** or **+ New session** and click
 **Download…** (or open the video, go to its **Clips** tab and click **Download video…**).
 Pick a quality and it saves into the folder under **Preferences → Downloads and clips**
 (your *Downloads* folder, in a **Video Notes** folder, unless you change it). It has to be a
@@ -355,6 +361,7 @@ npm test                          # store, shared records, downloader, clip edit
 npx electron electron/smoke.js       # launches the real window and checks it
 npx electron electron/commenttest.js # names, threads and merging, in the real window
 npx electron electron/clipstest.js   # the Clips tab and its editor, ffmpeg replaced by a stand-in
+npx electron electron/editortest.js  # the Home / Video editor / Notes tabs and the editor page
 npx electron electron/clipeditparitytest.js # the editor's preview against a real ffmpeg's output
 npx electron electron/downloadtest.js # the download window, with yt-dlp replaced by one
 npm run tools                     # fetches yt-dlp, QuickJS-ng and ffmpeg into build/tools

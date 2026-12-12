@@ -842,21 +842,135 @@
 
   /* ---------- start screen + library ---------- */
   /* Home and the player are alternate views of the whole page, not an overlay. */
+  /* Three views along the top: Home (sessions), the Video editor, and - once a video is
+     open - its Notes. The editor is the same player with the Clips tab as the whole side
+     panel and the note-taking put away; its clips are the video's own, so a clip made in
+     one view is there in the other. `wantEditor` says which way the next video opens. */
+  var editorHome = $('editor-home');
+  var wantEditor = false;
+  var editing = false;
+
+  function paintTopTabs(which){
+    [['recent-btn', 'home'], ['editor-btn', 'editor'], ['session-tab', 'session']].forEach(function(t){
+      var on = t[1] === which;
+      $(t[0]).classList.toggle('selected', on);
+      $(t[0]).setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('session-tab').classList.toggle('hidden', !player);
+  }
+
+  function setEditing(on){
+    editing = !!on;
+    document.querySelector('.app').classList.toggle('editing', editing);
+    if (editing && clipsTabAvailable()) showTab('clips');
+    if (!editing && clipTab === 'clips' && !player) showTab('notes');
+  }
+
   function showStart(){
+    wantEditor = false;
     homeView.classList.remove('hidden');
+    editorHome.classList.add('hidden');
     workspace.classList.add('hidden');
     startClose.classList.toggle('hidden', !player);
     $('view-summary-btn').classList.add('hidden');
+    paintTopTabs('home');
     renderRecent();
     loadFolders().then(renderSessionTree);
   }
   function hideStart(){
     homeView.classList.add('hidden');
+    editorHome.classList.add('hidden');
     workspace.classList.remove('hidden');
-    $('view-summary-btn').classList.remove('hidden');
+    var edit = wantEditor && !!source && source.kind === 'file';
+    setEditing(edit);
+    $('view-summary-btn').classList.toggle('hidden', edit);
+    paintTopTabs(edit ? 'editor' : 'session');
+  }
+
+  function showEditorHome(){
+    wantEditor = true;
+    homeView.classList.add('hidden');
+    workspace.classList.add('hidden');
+    editorHome.classList.remove('hidden');
+    $('view-summary-btn').classList.add('hidden');
+    $('editor-dl-error').textContent = '';
+    /* a YouTube video that is open can be downloaded from here in one step */
+    if (source && source.kind === 'youtube' && source.videoId && !$('editor-url').value){
+      $('editor-url').value = 'https://www.youtube.com/watch?v=' + source.videoId;
+    }
+    paintTopTabs('editor');
+    renderEditorList();
+    refreshEditorTools();
+  }
+
+  /* the videos on this computer, newest first: the ones the editor can cut */
+  function renderEditorList(){
+    var list = $('editor-list');
+    list.innerHTML = '';
+    var files = library.filter(function(e){ return e.kind === 'file' && e.filePath; });
+    $('editor-empty').classList.toggle('hidden', files.length > 0);
+    files.forEach(function(entry){
+      var row = el('div', 'recent-row plain');
+      if (entry.missing) row.classList.add('missing');
+      var kind = el('span', 'recent-kind ' + (entry.downloadedFrom ? 'yt' : 'file'), entry.downloadedFrom ? 'YT' : 'FILE');
+      kind.title = entry.downloadedFrom ? 'Downloaded from YouTube' : 'A video file';
+      var main = el('div', 'recent-main');
+      main.appendChild(el('div', 'recent-label', entryName(entry)));
+      var made = entry.clipFiles ? Object.keys(entry.clipFiles).length : 0;
+      var bits = [];
+      if (made) bits.push(made + ' clip' + (made === 1 ? '' : 's') + ' saved');
+      if (entry.lastOpened) bits.push(relTime(entry.lastOpened));
+      bits.push(entry.fileName || entry.filePath);
+      main.appendChild(el('div', 'recent-meta', bits.join(' · ')));
+      if (entry.missing) main.appendChild(el('div', 'recent-missing', 'Video not found at ' + entry.filePath));
+      row.appendChild(kind);
+      row.appendChild(main);
+      row.addEventListener('click', function(){ wantEditor = true; openEntry(entry); });
+      list.appendChild(row);
+    });
+  }
+
+  function refreshEditorTools(){
+    var line = $('editor-tools');
+    if (!DESKTOP.toolsStatus){ line.textContent = ''; return; }
+    Promise.resolve(DESKTOP.toolsStatus()).then(function(s){
+      if (!s){ line.textContent = ''; return; }
+      var y = s.ytdlp && s.ytdlp.version, f = s.ffmpeg && s.ffmpeg.version;
+      line.textContent = (y ? 'Downloader ' + y : 'The downloader is not installed') + ' · ' +
+                         (f ? 'cutter ' + f : 'the cutter is not installed');
+      line.classList.toggle('missing', !y || !f);
+    });
   }
 
   $('recent-btn').addEventListener('click', showStart);
+  $('editor-btn').addEventListener('click', function(){
+    if (clipsAvailable()){ wantEditor = true; hideStart(); return; }
+    showEditorHome();
+  });
+  $('session-tab').addEventListener('click', function(){
+    if (!player) return;
+    wantEditor = false;
+    hideStart();
+    showTab('notes');
+  });
+  $('editor-change-btn').addEventListener('click', showEditorHome);
+  $('editor-open-btn').addEventListener('click', function(){ wantEditor = true; chooseVideo(null); });
+  $('editor-dl-form').addEventListener('submit', function(e){
+    e.preventDefault();
+    var link = parseYouTube($('editor-url').value);
+    if (!link){
+      $('editor-dl-error').textContent = 'Paste the link of a YouTube video first.';
+      $('editor-url').focus();
+      return;
+    }
+    $('editor-dl-error').textContent = '';
+    var known = null;
+    for (var i = 0; i < library.length; i++){
+      if (innerOf(library[i].key) === 'vnotes:yt:' + link.videoId){ known = library[i]; break; }
+    }
+    wantEditor = true;
+    openDownload(link.videoId, known ? known.key : null);
+  });
   $('session-filter').addEventListener('input', renderSessionTree);
   startClose.addEventListener('click', function(){ if (player) hideStart(); });
 
@@ -1600,7 +1714,7 @@
     if (e.code === 'Space'){ e.preventDefault(); playBtn.click(); }
     if (e.key === 'ArrowLeft') backBtn.click();
     if (e.key === 'ArrowRight') fwdBtn.click();
-    if (e.key === 'n' || e.key === 'N') playToNextNote();
+    if ((e.key === 'n' || e.key === 'N') && !editing) playToNextNote();
     if (e.key === 'm' || e.key === 'M') muteBtn.click();
     if (e.key === 'r' || e.key === 'R') rotateBtn.click();
     /* I and O mark where a clip starts and ends, C adds it - whenever the clip controls
@@ -1628,7 +1742,7 @@
   markBtn.addEventListener('click', enterDraw);
 
   function enterDraw(){
-    if (!player || !sessionWritable) return;
+    if (!player || !sessionWritable || editing) return;     /* the editor takes no notes */
     clearHideTimer();
     overlayRemaining = 0;
     hideOverlay();
@@ -3097,6 +3211,9 @@
     $('share-clip-btn').classList.toggle('hidden', !isClip());
     $('tab-clips').classList.toggle('hidden', !can);
     if (!can && clipTab === 'clips') showTab('notes');
+    /* in the editor the clips are the whole panel, as soon as the video can be cut */
+    if (editing && file && clipTab !== 'clips') showTab('clips');
+    $('session-tab').classList.toggle('hidden', !player);   /* the player only now exists */
     $('clips-yt').classList.toggle('hidden', !yt);
     $('clips-bar').classList.toggle('hidden', !file);
     $('clips-list').classList.toggle('hidden', !file);

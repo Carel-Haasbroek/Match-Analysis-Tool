@@ -53,6 +53,45 @@ body{
   white-space:nowrap; max-width:260px; }
 .status{ color:var(--text-dim); font-size:.82rem; margin-left:auto; }
 
+/* the views along the top: Home, Video editor and, with a video open, its Notes */
+.top-tabs{ display:flex; gap:2px; padding:3px; border:1px solid var(--border); border-radius:8px;
+  background:var(--field); }
+.top-tabs .top-tab{ border-color:transparent; background:transparent; color:var(--text-dim);
+  padding:6px 14px; }
+.top-tabs .top-tab:hover:not(:disabled){ color:var(--text); box-shadow:none; border-color:var(--border); }
+.top-tabs .top-tab.selected{ color:var(--accent-2); background:var(--accent-2-dim);
+  border-color:rgba(var(--accent-2-rgb),.32); }
+
+/* the Video editor's own page: what to edit */
+.editor-home{ flex:1; min-height:0; overflow-y:auto; padding:24px 28px; }
+.editor-inner{ max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+.editor-inner h2{ margin:0; font-size:1.25rem; }
+.editor-lede{ margin:0; color:var(--text-dim); line-height:1.5; }
+.editor-card{ border:1px solid var(--border); border-radius:var(--radius); background:var(--panel);
+  padding:14px 16px; display:flex; flex-direction:column; gap:10px; align-items:flex-start; }
+.editor-card h3{ margin:0; font-size:.74rem; font-weight:700; letter-spacing:.13em;
+  text-transform:uppercase; color:var(--accent-2); }
+.editor-dl{ display:flex; gap:8px; width:100%; }
+.editor-dl input{ flex:1; min-width:0; font-family:inherit; font-size:.9rem; padding:8px 10px;
+  color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:6px; }
+.editor-dl input::placeholder{ color:var(--text-dim); opacity:.75; }
+.editor-dl input:focus{ outline:none; border-color:var(--accent-2); }
+.editor-error{ margin:0; color:var(--danger); font-size:.85rem; }
+.editor-error:empty{ display:none; }
+.editor-videos .recent-list{ width:100%; }
+.editor-empty{ margin:0; color:var(--text-dim); font-size:.88rem; }
+.editor-tools{ margin:0; color:var(--text-dim); font-size:.78rem; }
+.editor-tools.missing{ color:var(--warn); }
+
+/* the player as the editor: clips only, the note-taking put away */
+.editor-only{ display:none; }
+.app.editing .editor-only{ display:inline-flex; }
+.app.editing #tab-notes, .app.editing #pane-notes, .app.editing #mark-btn,
+.app.editing #next-note-btn, .app.editing .hud-switch, .app.editing .hud-hold,
+.app.editing #note-view, .app.editing #draw-toolbar, .app.editing #export-btn,
+.app.editing #share-clip-btn, .app.editing .mark-strip .mark:not(.clip-edge){ display:none !important; }
+.app.editing #draw-canvas{ display:none !important; }
+
 button{ font-family:inherit; font-size:.9rem; cursor:pointer; border-radius:6px;
   border:1px solid var(--border); background:var(--panel-2); color:var(--text); padding:8px 14px;
   transition:border-color .15s ease, background .15s ease, box-shadow .15s ease, color .15s ease; }

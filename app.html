@@ -11,7 +11,14 @@
   <header class="topbar">
     <h1>Video Notes</h1>
     <div class="sep"></div>
-    <button type="button" id="recent-btn">Home</button>
+    <nav class="top-tabs" role="tablist" aria-label="Views">
+      <button type="button" class="top-tab selected" id="recent-btn" role="tab" aria-selected="true"
+              title="Your sessions and folders">Home</button>
+      <button type="button" class="top-tab" id="editor-btn" role="tab" aria-selected="false"
+              title="Download videos, cut them into clips and edit them">Video editor</button>
+      <button type="button" class="top-tab hidden" id="session-tab" role="tab" aria-selected="false"
+              title="Back to the open video and its notes">Notes</button>
+    </nav>
     <span class="file-name mono" id="file-name"></span>
     <button type="button" class="hidden" id="view-summary-btn" disabled>View match summary</button>
     <span class="status" id="status"></span>
@@ -57,6 +64,38 @@
       </div>
     </div>
     <span class="app-version mono" id="app-version"></span>
+  </main>
+
+  <main class="editor-home hidden" id="editor-home">
+    <div class="editor-inner">
+      <h2>Video editor</h2>
+      <p class="editor-lede">Download a video or open one from this computer, then cut it into clips
+        and crop, mirror, flip, turn, slow down or mute them. Clips are saved as ordinary video
+        files you can send to anyone.</p>
+
+      <section class="editor-card">
+        <h3>Download from YouTube</h3>
+        <form class="editor-dl" id="editor-dl-form" autocomplete="off">
+          <input type="text" id="editor-url" spellcheck="false"
+                 placeholder="Paste a YouTube link" aria-label="YouTube link">
+          <button type="submit" class="primary" id="editor-dl-btn">Download&hellip;</button>
+        </form>
+        <p class="editor-error" id="editor-dl-error" role="alert"></p>
+      </section>
+
+      <section class="editor-card">
+        <h3>A video on this computer</h3>
+        <button type="button" id="editor-open-btn">Open a video file&hellip;</button>
+      </section>
+
+      <section class="editor-card editor-videos">
+        <h3>Your videos</h3>
+        <div class="recent-list" id="editor-list"></div>
+        <p class="editor-empty hidden" id="editor-empty">Videos you download or open appear here.</p>
+      </section>
+
+      <p class="editor-tools mono" id="editor-tools"></p>
+    </div>
   </main>
 
   <div class="workspace">
@@ -204,6 +243,8 @@
           </button>
         </div>
         <span class="grow"></span>
+        <button type="button" class="editor-only" id="editor-change-btn"
+                title="Pick another video to edit">Other video&hellip;</button>
         <button type="button" class="hidden" id="share-clip-btn" title="Save this clip as a file you can send to someone">Share clip</button>
         <button type="button" id="export-btn">Export</button>
       </header>
@@ -509,9 +550,17 @@
       <p><strong>Pause at notes</strong> stops playback on every marked moment, which is the
         quickest way to walk through a match you have already been through once.</p>
 
+      <h3>The video editor</h3>
+      <p>The <strong>Video editor</strong> tab beside <strong>Home</strong> is the place for
+        downloading and editing. Paste a YouTube link and click <strong>Download&hellip;</strong>,
+        open a video file, or pick one of your videos, and it opens with the clip tools as the
+        whole side panel and note-taking put away. The clips are the video's own, so they are
+        also in the <strong>Clips</strong> tab when you take notes on it; <strong>Notes</strong>
+        at the top goes back to those.</p>
+
       <h3>Downloading a YouTube video</h3>
       <p>A video on YouTube can be saved on this computer, which is what lets you cut it into
-        clips. In <strong>+ New session</strong> paste the link and click
+        clips. In the <strong>Video editor</strong> or <strong>+ New session</strong> paste the link and click
         <strong>Download&hellip;</strong>, or open the video, go to its <strong>Clips</strong>
         tab and click <strong>Download video&hellip;</strong>. Pick a quality, and it downloads
         into the folder under <strong>Preferences &rarr; Downloads and clips</strong>.</p>
