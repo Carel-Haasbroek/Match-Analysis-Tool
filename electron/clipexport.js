@@ -157,6 +157,8 @@ function parseProgress(line){
   const s = String(line || '').trim();
   let m = /^out_time=(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(s);
   if (m) return { time: (+m[1]) * 3600 + (+m[2]) * 60 + parseFloat(m[3]) };
+  m = /^frame=(\d+)$/.exec(s);
+  if (m) return { frame: +m[1] };
   if (/^progress=end$/.test(s)) return { done: true };
   return null;
 }
@@ -200,6 +202,7 @@ function createExporter(opts){
   /*
    * o: { id, src, start, end, name, sessionName, dir, rotation, edit, quick, duration, srcBytes }
    *   dir   the folder clips go under; the clip itself is <dir>/Clips/<session>/<name>.mp4
+ *   flat  true to save straight into dir instead - a folder the person picked themselves
    *   edit  what was done to the clip (clipedit.js); cleaned here, whatever it is
    */
   async function exportClip(o){
@@ -211,6 +214,9 @@ function createExporter(opts){
       return fail('range', 'The clip needs an end that comes after its start.');
     }
     if (end - start > 8 * 3600) return fail('range', 'That clip is longer than eight hours.');
+    if (Number(o.duration) > 0 && start >= Number(o.duration)){
+      return fail('range', 'That clip starts after the video ends.');
+    }
 
     if (typeof o.src !== 'string' || !path.isAbsolute(o.src)) return fail('source', 'The video file could not be found.');
     let st;
@@ -221,7 +227,7 @@ function createExporter(opts){
     if (!ff) return fail('tools', 'The video tool that cuts clips is not installed.');
     if (typeof o.dir !== 'string' || !path.isAbsolute(o.dir)) return fail('folder', 'Choose a folder to save clips into.');
 
-    const outDir = path.join(o.dir, 'Clips', safeFileName(o.sessionName, 'Session'));
+    const outDir = o.flat ? o.dir : path.join(o.dir, 'Clips', safeFileName(o.sessionName, 'Session'));
     try { fs.mkdirSync(outDir, { recursive: true }); }
     catch (e) { return fail('folder', 'That folder cannot be created: ' + outDir); }
 
@@ -239,7 +245,7 @@ function createExporter(opts){
     /* what ffmpeg reports is the length of what it writes, which slow motion makes longer */
     const outLen = len / ((edit && edit.speed) || 1);
 
-    let lastSent = 0;
+    let lastSent = 0, encoded = 0, frames = 0;
     const send = (percent, force) => {
       const now = Date.now();
       if (!force && now - lastSent < 150) return;
@@ -252,6 +258,8 @@ function createExporter(opts){
       onStart(h){ active = h; send(0, true); },
       onLine(line){
         const p = parseProgress(line);
+        if (p && typeof p.frame === 'number') frames = Math.max(frames, p.frame);
+        if (p && typeof p.time === 'number') encoded = Math.max(encoded, p.time);
         if (p && typeof p.time === 'number') send(Math.max(0, Math.min(99, p.time / outLen * 100)));
       }
     });
@@ -263,6 +271,9 @@ function createExporter(opts){
 
     let size = 0;
     try { size = fs.statSync(part).size; } catch (e) {}
+    /* a newer ffmpeg writes the file's header even when there is nothing to put in it,
+       so a few hundred bytes with no time and no frames encoded is no clip either */
+    if (size && size < 2048 && encoded <= 0 && frames <= 0) size = 0;
     if (!size){ discard(); return fail('empty', 'There is nothing in the video at that point, so no clip was made.'); }
 
     /* the name was free when this started; make sure it still is */

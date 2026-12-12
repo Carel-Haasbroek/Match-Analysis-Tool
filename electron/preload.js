@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('desktop', {
   downloadDir: () => ipcRenderer.invoke('dl:defaultDir'),
   chooseDownloadDir: (current) => ipcRenderer.invoke('dl:chooseDir', current),
   openDownloadDir: (dir) => ipcRenderer.invoke('dl:openDir', dir),
+  downloadFolders: (dir) => ipcRenderer.invoke('dl:folders', dir),
   showInFolder: (file) => ipcRenderer.invoke('shell:show', file),
   probeVideo: (link) => ipcRenderer.invoke('ytdl:probe', link),
   downloadVideo: (link, opts) => ipcRenderer.invoke('ytdl:start', link, opts),

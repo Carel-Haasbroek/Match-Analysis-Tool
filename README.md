@@ -293,6 +293,20 @@ says so and offers to point at its new location — your notes reattach either w
 Folders nest, and they are real folders: grouping a session moves its folder inside the
 `Notes` tree, so what you see on the home screen is what you see in Explorer.
 
+**The vault you are working in** — the list left of **Home** picks a vault: Home and the
+video editor show only its sessions, and new sessions go into it (it becomes the default).
+**All vaults** shows everything again. **Add a vault…** is in the same list.
+
+**A new session in a folder** — **+ New session → Folder** lists the folders of that vault
+(not the sessions themselves) and can make a new one. The session is created inside it.
+
+**Where downloads and clips go** — downloaded videos are kept in a folder of their own,
+shown on the Video editor page and set under **Preferences → Downloads and clips**, never in
+a vault, so big files do not land on a shared drive. In the Clips tab, **Save clips to** picks
+where exported clips go: `Clips/<session>` in the downloads folder (the default), any folder
+in the downloads folder, or a folder of the vault you are working in, which the clip goes
+straight into.
+
 **The video editor** — the **Video editor** tab beside **Home** is where you download and
 edit. Paste a YouTube link and click **Download…**, open a video file, or pick one of your
 videos from the list; it opens with the clip tools as the whole side panel and the note-taking
@@ -362,6 +376,7 @@ npx electron electron/smoke.js       # launches the real window and checks it
 npx electron electron/commenttest.js # names, threads and merging, in the real window
 npx electron electron/clipstest.js   # the Clips tab and its editor, ffmpeg replaced by a stand-in
 npx electron electron/editortest.js  # the Home / Video editor / Notes tabs and the editor page
+npx electron electron/placetest.js   # the vault picker, the folder a new session goes in, where clips go
 npx electron electron/clipeditparitytest.js # the editor's preview against a real ffmpeg's output
 npx electron electron/downloadtest.js # the download window, with yt-dlp replaced by one
 npm run tools                     # fetches yt-dlp, QuickJS-ng and ffmpeg into build/tools

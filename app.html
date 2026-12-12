@@ -11,6 +11,10 @@
   <header class="topbar">
     <h1>Video Notes</h1>
     <div class="sep"></div>
+    <label class="vault-switch hidden" id="vault-switch-wrap" title="The vault you are working in: new sessions go here, and Home shows its sessions">
+      <span class="sr">Vault</span>
+      <select id="vault-switch"></select>
+    </label>
     <nav class="top-tabs" role="tablist" aria-label="Views">
       <button type="button" class="top-tab selected" id="recent-btn" role="tab" aria-selected="true"
               title="Your sessions and folders">Home</button>
@@ -81,6 +85,9 @@
           <button type="submit" class="primary" id="editor-dl-btn">Download&hellip;</button>
         </form>
         <p class="editor-error" id="editor-dl-error" role="alert"></p>
+        <p class="editor-dest">Downloads are kept in <span class="mono" id="editor-dl-dir">&mdash;</span>,
+          not in your vault, so a big video never fills a shared drive.
+          <button type="button" class="link-btn" id="editor-dl-dir-change">Change&hellip;</button></p>
       </section>
 
       <section class="editor-card">
@@ -281,6 +288,10 @@
           <button type="button" id="clips-folder-btn" title="Open the folder clips are saved in">Open folder</button>
           <button type="button" id="clips-all-btn" class="primary">Export all</button>
         </div>
+        <label class="clips-dest" title="Where exported clips are saved: your downloads folder, or a folder in the vault you are working in">
+          <span>Save clips to</span>
+          <select id="clip-dest"></select>
+        </label>
         <div class="clips-list" id="clips-list"></div>
         <p class="clips-hint" id="clips-hint"></p>
       </div>
@@ -364,6 +375,10 @@
       <label class="seg-row hidden" id="segment-vault-row">
         <span class="seg-label">Keep it in</span>
         <select id="segment-vault"></select>
+      </label>
+      <label class="seg-row" id="segment-folder-row">
+        <span class="seg-label">Folder</span>
+        <select id="segment-folder"></select>
       </label>
       <div class="seg-error" id="segment-error" role="alert"></div>
       <div class="seg-actions">
@@ -549,6 +564,15 @@
         chevron collapses it, and reaching the next note opens it again.</p>
       <p><strong>Pause at notes</strong> stops playback on every marked moment, which is the
         quickest way to walk through a match you have already been through once.</p>
+
+      <h3>Vaults, folders and where clips go</h3>
+      <p>The list left of <strong>Home</strong> picks the vault you are working in: Home and the
+        video editor show its sessions, and new sessions go into it. <strong>All vaults</strong>
+        shows everything. In <strong>+ New session</strong>, <strong>Folder</strong> puts the new
+        session in any folder of that vault. Downloaded videos are kept in their own folder
+        (<strong>Preferences &rarr; Downloads and clips</strong>), never in a vault, so a shared
+        drive does not fill up. <strong>Save clips to</strong> in the Clips tab sends exported
+        clips to a folder in the downloads folder or straight into a folder of the vault.</p>
 
       <h3>The video editor</h3>
       <p>The <strong>Video editor</strong> tab beside <strong>Home</strong> is the place for

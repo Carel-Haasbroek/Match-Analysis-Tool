@@ -53,6 +53,10 @@ body{
   white-space:nowrap; max-width:260px; }
 .status{ color:var(--text-dim); font-size:.82rem; margin-left:auto; }
 
+/* the vault you are working in, left of the tabs */
+.vault-switch select{ font-family:inherit; font-size:.82rem; padding:6px 8px; max-width:200px;
+  color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:8px; }
+.vault-switch select:focus{ outline:none; border-color:var(--accent-2); }
 /* the views along the top: Home, Video editor and, with a video open, its Notes */
 .top-tabs{ display:flex; gap:2px; padding:3px; border:1px solid var(--border); border-radius:8px;
   background:var(--field); }
@@ -78,6 +82,8 @@ body{
 .editor-dl input:focus{ outline:none; border-color:var(--accent-2); }
 .editor-error{ margin:0; color:var(--danger); font-size:.85rem; }
 .editor-error:empty{ display:none; }
+.editor-dest{ margin:0; color:var(--text-dim); font-size:.8rem; line-height:1.5; }
+.editor-dest .mono{ color:var(--text); word-break:break-all; }
 .editor-videos .recent-list{ width:100%; }
 .editor-empty{ margin:0; color:var(--text-dim); font-size:.88rem; }
 .editor-tools{ margin:0; color:var(--text-dim); font-size:.78rem; }
@@ -678,7 +684,7 @@ input[type=file]{ display:none; }
   color:var(--accent); flex-shrink:0; }
 .vault-row button{ padding:3px 7px; font-size:.72rem; flex-shrink:0; }
 .vault-row .vault-del:hover{ color:var(--danger); }
-#segment-vault{ font-family:inherit; font-size:.88rem; padding:8px 10px; width:100%;
+#segment-vault, #segment-folder{ font-family:inherit; font-size:.88rem; padding:8px 10px; width:100%;
   color:var(--text); background:var(--field); border:1px solid var(--border);
   border-radius:6px; }
 
@@ -770,6 +776,11 @@ input[type=file]{ display:none; }
 .clips-bar{ display:flex; align-items:center; gap:8px; padding:8px 10px; flex-wrap:wrap;
   border-bottom:1px solid var(--border); }
 .clips-bar button{ font-size:.76rem; padding:5px 9px; }
+.clips-dest{ display:flex; align-items:center; gap:8px; padding:8px 10px; font-size:.78rem;
+  color:var(--text-dim); border-bottom:1px solid var(--border); }
+.clips-dest select{ flex:1; min-width:0; font-family:inherit; font-size:.78rem; padding:5px 6px;
+  color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:6px; }
+.clips-dest select:focus{ outline:none; border-color:var(--accent-2); }
 .clips-bar .seg-check{ font-size:.78rem; }
 /* The list scrolls on its own while there is room. In a very short window it keeps a usable
    height instead, and the whole tab scrolls around it. */

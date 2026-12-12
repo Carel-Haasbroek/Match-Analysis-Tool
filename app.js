@@ -151,6 +151,21 @@
 
   /* Which vault a new session goes into. The renderer learns it from the list. */
   var vaults = [], newSessionVault = '';
+  /* The vault picked in the top bar: Home and the editor show only its sessions. Empty
+     means every vault. Choosing one also makes it where new sessions go. */
+  var vaultView = '';
+  function vaultById(id){
+    for (var i = 0; i < vaults.length; i++) if (vaults[i].id === id) return vaults[i];
+    return null;
+  }
+  function viewing(){
+    var v = vaultView && vaults.length > 1 ? vaultById(vaultView) : null;
+    return v && v.available ? v.id : '';
+  }
+  function inView(e){
+    var v = viewing();
+    return !v || (e.vault || (vaults.length ? vaults[0].id : '')) === v;
+  }
   function defaultVault(){
     if (newSessionVault) return newSessionVault;
     for (var i = 0; i < vaults.length; i++) if (vaults[i].isDefault) return vaults[i].id;
@@ -818,6 +833,7 @@
   function chooseVideo(expectKey){
     DESKTOP.openVideo().then(function(info){
       if (info) loadFilePath(info, expectKey || null);
+      else pendingFolder = null;
     });
   }
   videoWrap.addEventListener('dragover', function(e){ e.preventDefault(); });
@@ -894,6 +910,7 @@
     editorHome.classList.remove('hidden');
     $('view-summary-btn').classList.add('hidden');
     $('editor-dl-error').textContent = '';
+    refreshDownloadDir();
     /* a YouTube video that is open can be downloaded from here in one step */
     if (source && source.kind === 'youtube' && source.videoId && !$('editor-url').value){
       $('editor-url').value = 'https://www.youtube.com/watch?v=' + source.videoId;
@@ -907,7 +924,7 @@
   function renderEditorList(){
     var list = $('editor-list');
     list.innerHTML = '';
-    var files = library.filter(function(e){ return e.kind === 'file' && e.filePath; });
+    var files = library.filter(function(e){ return e.kind === 'file' && e.filePath && inView(e); });
     $('editor-empty').classList.toggle('hidden', files.length > 0);
     files.forEach(function(entry){
       var row = el('div', 'recent-row plain');
@@ -988,7 +1005,16 @@
     for (var i = 0; i < library.length; i++){
       if (library[i].key === source.key){ entry = library.splice(i, 1)[0]; break; }
     }
-    if (!entry) entry = { key: source.key, kind: source.kind };
+    var claim = pendingFolder;
+    pendingFolder = null;                 /* for the very next session opened, and only that */
+    if (!entry){
+      entry = { key: source.key, kind: source.kind };
+      if (claim && !notes.length &&
+          (vaultOf(source.key) || onlyVault()) === (claim.vault || onlyVault())){
+        entry.folder = claim.folder;
+        placeAfterSave[source.key] = claim.folder;
+      }
+    }
     entry.label = source.label;
     entry.videoId = source.videoId || null;
     entry.url = source.url || null;
@@ -1089,15 +1115,18 @@
 
   function renderHomeRecent(){
     recentList.innerHTML = '';
-    if (!library.length){
+    var list = library.filter(inView);
+    if (!list.length){
       var empty = document.createElement('div');
       empty.className = 'recent-empty';
-      empty.textContent = 'Nothing yet. Open a video or a link and it shows up here.';
+      empty.textContent = library.length
+        ? 'Nothing in this vault yet. Open a video or a link and it shows up here.'
+        : 'Nothing yet. Open a video or a link and it shows up here.';
       recentList.appendChild(empty);
       return;
     }
 
-    library.slice(0, RECENT_ON_HOME).forEach(function(entry){
+    list.slice(0, RECENT_ON_HOME).forEach(function(entry){
       var row = document.createElement('div');
       row.className = 'recent-row plain';
 
@@ -1173,6 +1202,7 @@
                  treePathOf(e).toLowerCase().indexOf(q) >= 0;
         })
       : library;
+    shown = shown.filter(inView);
 
     var root = node('', '', '');
 
@@ -1204,6 +1234,7 @@
     /* folders first, so an empty one still draws */
     vaults.forEach(function(v){
       if (!v.available) return;
+      if (viewing() && v.id !== viewing()) return;
       (folderIndex[v.id] || []).forEach(function(f){
         if (q && f.toLowerCase().indexOf(q) < 0 &&
             (vaultName(v.id) || '').toLowerCase().indexOf(q) < 0) return;
@@ -1212,7 +1243,7 @@
     });
     shown.forEach(function(e){ nodeFor(e.vault || onlyVault(), folderOf(e)).entries.push(e); });
 
-    if (!library.length && !Object.keys(root.kids).length){
+    if (!shown.length && !q && !Object.keys(root.kids).length){
       host.appendChild(emptyLine('Nothing yet. Open a video or a link and it shows up here.'));
       return;
     }
@@ -1914,7 +1945,9 @@
       authorId: authorId,
       downloadDir: dlDir,
       downloadAck: downloadAck,
-      quickCut: quickCut
+      quickCut: quickCut,
+      vaultView: vaultView,
+      clipDest: clipDest
     });
   }
 
@@ -1949,6 +1982,11 @@
       dlDir = typeof p.downloadDir === 'string' ? p.downloadDir : '';
       downloadAck = !!p.downloadAck;
       quickCut = !!p.quickCut;
+      vaultView = typeof p.vaultView === 'string' ? p.vaultView : '';
+      clipDest = typeof p.clipDest === 'string' && p.clipDest ? p.clipDest : 'dl:';
+      renderVaultSwitch();
+      renderRecent();
+      refreshDlFolders();
       legacyAuthor = typeof p.legacyAuthor === 'string' ? p.legacyAuthor : '';
       authorId = typeof p.authorId === 'string' && p.authorId ? p.authorId
                                                              : Math.random().toString(36).slice(2, 6);
@@ -2004,7 +2042,8 @@
 
   function persist(){
     if (!videoKey) return;
-    store.set(videoKey, notes);
+    var k = videoKey;
+    Promise.resolve(store.set(k, notes)).then(function(){ placeSession(k); });
     touchLibrary();
     refreshStatus();
   }
@@ -2418,10 +2457,78 @@
 
   function segmentOn(){ return $('segment-toggle').checked; }
 
+  /* The folder picked in the New session window, for the session it opens. Only ever
+     applied to a session that is new and has no notes yet - an existing one is never
+     moved from here. The directory is moved once it exists, which is at the first note. */
+  var pendingFolder = null, placeAfterSave = {};
+  function folderLabel(f){ return String(f).split('/').join(' / '); }
+  function renderSegmentFolders(keep){
+    var sel = $('segment-folder');
+    if (!sel) return;
+    $('segment-folder-row').classList.toggle('hidden', !DESKTOP.folders);
+    if (keep === undefined) keep = sel.value;
+    var list = foldersFor(defaultVault());
+    sel.innerHTML = '';
+    function add(value, label){
+      var o = document.createElement('option');
+      o.value = value; o.textContent = label;
+      sel.appendChild(o);
+    }
+    add('', 'None (top of the vault)');
+    list.forEach(function(f){ add(f, folderLabel(f)); });
+    if (DESKTOP.folderCreate) add(NEW_FOLDER_OPTION, 'New folder…');
+    sel.value = list.indexOf(keep) >= 0 ? keep : '';
+  }
+  /* what folderCreate made of a typed name: it cleans each part, so look it up again */
+  function findFolder(list, typed){
+    var want = String(typed || '').split('/').map(function(x){ return x.trim().toLowerCase(); })
+      .filter(Boolean).join('/');
+    for (var i = 0; i < list.length; i++) if (list[i].toLowerCase() === want) return list[i];
+    return '';
+  }
+  function cleanRel(text){
+    return String(text || '').split(/[\\/]/).map(function(x){
+      return x.replace(/[<>:"|?*\u0000-\u001f]/g, '').trim().replace(/[. ]+$/, '');
+    }).filter(function(x){ return x && x !== '.' && x !== '..'; }).join('/');
+  }
+  $('segment-folder').addEventListener('change', function(){
+    var sel = this;
+    if (sel.value !== NEW_FOLDER_OPTION) return;
+    var vid = defaultVault();
+    renderSegmentFolders('');
+    askText({ title: 'New folder', label: 'Folder name',
+              hint: 'Made in ' + (vaultName(vid) || 'the vault') + '. Use / to nest.',
+              suggestions: foldersFor(vid) }).then(function(r){
+      var name = r && cleanRel(r.text);
+      if (!name) return;
+      return Promise.resolve(DESKTOP.folderCreate(vid, name)).then(loadFolders).then(function(){
+        renderSegmentFolders(findFolder(foldersFor(vid), name));
+        renderRecent();
+      });
+    });
+  });
+  function takeFolderChoice(){
+    var sel = $('segment-folder');
+    var f = sel && !$('segment-folder-row').classList.contains('hidden') ? sel.value : '';
+    pendingFolder = f && f !== NEW_FOLDER_OPTION ? { vault: defaultVault(), folder: f } : null;
+  }
+  function placeSession(key){
+    if (!(key in placeAfterSave) || !DESKTOP.moveSession) return;
+    var to = placeAfterSave[key];
+    Promise.resolve(DESKTOP.moveSession(key, to)).then(function(ok){
+      if (!ok) return;                    /* not on disk yet: tried again at the next save */
+      delete placeAfterSave[key];
+      return loadFolders().then(renderRecent);
+    });
+  }
+
   function openNewSession(){
     $('segment-error').textContent = '';
     newSessionVault = '';
+    pendingFolder = null;
     renderVaultPicker();
+    renderSegmentFolders();
+    loadFolders().then(function(){ renderSegmentFolders(); });   /* folders made in Explorer too */
     newSessionModal.classList.add('open');
     setTimeout(function(){ $('segment-url').focus(); }, 30);
   }
@@ -2450,6 +2557,7 @@
   });
 
   $('segment-file-btn').addEventListener('click', function(){
+    takeFolderChoice();
     closeNewSession();
     chooseVideo(null);
   });
@@ -2484,6 +2592,7 @@
       return;
     }
 
+    takeFolderChoice();
     /* the whole video: nothing more to read */
     if (!segmentOn()){
       closeNewSession();
@@ -2551,13 +2660,14 @@
       vaults = Array.isArray(list) ? list : [];
       renderVaultList();
       renderVaultPicker();
+      renderVaultSwitch();
       showVaultFooter();
     });
   }
 
   /* adding or forgetting a vault changes which sessions exist, so the library follows */
   function refreshVaults(){
-    return loadVaults().then(function(){ return loadLibrary(); });
+    return loadVaults().then(function(){ return loadLibrary(); }).then(loadFolders);
   }
 
   /* everything the sessions panel shows, re-read from disk: vault availability, the
@@ -2691,6 +2801,42 @@
     });
   }
 
+  function renderVaultSwitch(){
+    var wrap = $('vault-switch-wrap'), sel = $('vault-switch');
+    if (!wrap || !sel) return;
+    wrap.classList.toggle('hidden', !DESKTOP.vaults || !vaults.length);
+    sel.innerHTML = '';
+    function add(value, label, off){
+      var o = document.createElement('option');
+      o.value = value; o.textContent = label; o.disabled = !!off;
+      sel.appendChild(o);
+    }
+    if (vaults.length > 1) add('*', 'All vaults');
+    vaults.forEach(function(v){ add(v.id, v.name + (v.available ? '' : ' (not found)'), !v.available); });
+    if (DESKTOP.vaultAdd) add('+', 'Add a vault…');
+    sel.value = viewing() || (vaults.length > 1 ? '*' : defaultVault());
+  }
+  $('vault-switch').addEventListener('change', function(){
+    var pick = this.value;
+    if (pick === '+'){
+      renderVaultSwitch();
+      $('vault-add').click();
+      return;
+    }
+    vaultView = pick === '*' ? '' : pick;
+    savePrefs();
+    var v = vaultView ? vaultById(vaultView) : null;
+    var then = (v && !v.isDefault && DESKTOP.vaultDefault)
+      ? Promise.resolve(DESKTOP.vaultDefault(v.id)).then(function(){ newSessionVault = ''; return refreshVaults(); })
+      : Promise.resolve();
+    then.then(function(){
+      renderVaultSwitch();
+      renderRecent();
+      if (!editorHome.classList.contains('hidden')) renderEditorList();
+      renderClipDest();
+    });
+  });
+
   function renderVaultPicker(){
     var row = $('segment-vault-row'), sel = $('segment-vault');
     if (!row || !sel) return;
@@ -2721,6 +2867,7 @@
     });
     $('segment-vault').addEventListener('change', function(){
       newSessionVault = this.value;
+      renderSegmentFolders('');
     });
   }
 
@@ -3436,6 +3583,7 @@
     $('tab-clips').setAttribute('aria-selected', clipsOn ? 'true' : 'false');
     $('pane-notes').classList.toggle('hidden', clipsOn);
     $('pane-clips').classList.toggle('hidden', !clipsOn);
+    if (clipsOn) refreshDlFolders();     /* folders may have been made since */
     /* these two are about the notes, and sitting over the clips they read as being about those */
     $('export-btn').classList.toggle('hidden', clipsOn);
     if (clipsOn) $('share-clip-btn').classList.add('hidden');
@@ -3715,6 +3863,95 @@
     });
   }
 
+  /* Where exported clips go. 'dl:' is the downloads folder's Clips/<session> (the old
+     behaviour), 'dlf:<a/b>' a folder in the downloads folder, 'v:<vault>|<a/b>' a folder
+     in a vault - the last two take the clip straight in, with no subfolder added. */
+  var clipDest = 'dl:', dlRoot = '', dlFolders = [];
+  function joinPath(root, rel){
+    return rel ? String(root).replace(/[\\/]+$/, '') + '\\' + rel.split('/').join('\\') : root;
+  }
+  function clipTarget(){
+    if (clipDest.indexOf('dlf:') === 0 && dlRoot) return { dir: joinPath(dlRoot, clipDest.slice(4)), flat: true };
+    if (clipDest.indexOf('v:') === 0){
+      var bar = clipDest.indexOf('|');
+      var v = vaultById(clipDest.slice(2, bar));
+      if (v && v.available && v.path) return { dir: joinPath(v.path, clipDest.slice(bar + 1)), flat: true };
+    }
+    return { dir: dlDir || undefined, flat: false };
+  }
+  function refreshDlFolders(){
+    if (!DESKTOP.downloadFolders) return Promise.resolve();
+    return Promise.resolve(DESKTOP.downloadFolders(dlDir || undefined)).then(function(r){
+      dlRoot = (r && r.root) || '';
+      dlFolders = (r && r.folders) || [];
+      renderClipDest();
+    });
+  }
+  function renderClipDest(){
+    var sel = $('clip-dest');
+    if (!sel) return;
+    sel.innerHTML = '';
+    var values = [];
+    function group(label){
+      var g = document.createElement('optgroup');
+      g.label = label;
+      sel.appendChild(g);
+      return g;
+    }
+    function opt(g, value, label){
+      var o = document.createElement('option');
+      o.value = value; o.textContent = label;
+      g.appendChild(o);
+      values.push(value);
+    }
+    var dl = group('Downloads folder');
+    opt(dl, 'dl:', 'Clips / ' + ((source && (displayName() || source.label)) || 'the session name'));
+    dlFolders.forEach(function(f){ opt(dl, 'dlf:' + f, folderLabel(f)); });
+    if (clipDest.indexOf('dlf:') === 0 && values.indexOf(clipDest) < 0) opt(dl, clipDest, folderLabel(clipDest.slice(4)));
+    opt(dl, 'dlf+', 'New folder…');
+
+    var v = vaultById(defaultVault());
+    if (v && v.available && v.path){
+      var vg = group('Vault: ' + v.name);
+      opt(vg, 'v:' + v.id + '|', 'Top of the vault');
+      foldersFor(v.id).forEach(function(f){ opt(vg, 'v:' + v.id + '|' + f, folderLabel(f)); });
+      if (DESKTOP.folderCreate) opt(vg, 'v+', 'New folder…');
+    }
+    if (values.indexOf(clipDest) < 0 && clipDest.indexOf('v:') === 0){
+      var bar = clipDest.indexOf('|'), other = vaultById(clipDest.slice(2, bar));
+      if (other && other.available){
+        opt(group('Vault: ' + other.name), clipDest, folderLabel(clipDest.slice(bar + 1)) || 'Top of the vault');
+      }
+    }
+    if (values.indexOf(clipDest) < 0) clipDest = 'dl:';
+    sel.value = clipDest;
+  }
+  $('clip-dest').addEventListener('change', function(){
+    var pick = this.value;
+    if (pick !== 'dlf+' && pick !== 'v+'){ clipDest = pick; savePrefs(); return; }
+    this.value = clipDest;
+    var vid = defaultVault();
+    askText({ title: 'New folder for clips', label: 'Folder name',
+              hint: pick === 'v+' ? 'Made in the vault “' + (vaultName(vid) || 'Vault') + '”. Use / to nest.'
+                                  : 'Made in your downloads folder when the first clip is saved. Use / to nest.',
+              suggestions: pick === 'v+' ? foldersFor(vid) : dlFolders }).then(function(r){
+      var name = r && cleanRel(r.text);
+      if (!name) return;
+      if (pick === 'dlf+'){
+        clipDest = 'dlf:' + name;
+        savePrefs();
+        renderClipDest();
+        return;
+      }
+      return Promise.resolve(DESKTOP.folderCreate(vid, name)).then(loadFolders).then(function(){
+        clipDest = 'v:' + vid + '|' + (findFolder(foldersFor(vid), name) || name);
+        savePrefs();
+        renderClipDest();
+        renderRecent();
+      });
+    });
+  });
+
   /* Cut one clip. Resolves true if a file was made, 'cancelled' if it was stopped. */
   function exportClipNow(c){
     if (exportingId) return Promise.resolve(false);
@@ -3724,6 +3961,7 @@
     }
     var key = videoKey;
     var made = { start: c.start, end: c.end, sig: clipSig(c) };
+    var target = clipTarget();
     exportingId = c.id;
     clipJobs[c.id] = { percent: 0 };
     renderClips();
@@ -3732,7 +3970,7 @@
       sessionName: displayName() || source.label, rotation: rotation, quick: quickCut,
       edit: ClipEdit.normaliseEdit(c.edit) || undefined,
       duration: player ? player.getDuration() : 0, srcBytes: source.fileSize || 0,
-      dir: dlDir || undefined
+      dir: target.dir, flat: target.flat || undefined
     })).then(function(r){
       exportingId = null;
       var here = key === videoKey;
@@ -3778,7 +4016,7 @@
     })(0);
   }
   $('clips-all-btn').addEventListener('click', exportAllClips);
-  $('clips-folder-btn').addEventListener('click', function(){ DESKTOP.openDownloadDir(dlDir || undefined); });
+  $('clips-folder-btn').addEventListener('click', function(){ DESKTOP.openDownloadDir(clipTarget().dir); });
   $('clips-quick').addEventListener('change', function(){
     quickCut = this.checked;
     savePrefs();
@@ -4139,6 +4377,8 @@
       $('dl-dest').textContent = shown;
       $('dl-dest').title = shown;
       $('dl-dir-text').textContent = shown || '—';
+      $('editor-dl-dir').textContent = shown || '—';
+      $('editor-dl-dir').title = shown;
       $('dl-dir-text').title = shown;
       return shown;
     });
@@ -4149,10 +4389,12 @@
       dlDir = p;
       savePrefs();
       refreshDownloadDir();
+      refreshDlFolders();
     });
   }
   $('dl-dest-change').addEventListener('click', chooseDownloadDir);
   $('dl-dir-change').addEventListener('click', chooseDownloadDir);
+  $('editor-dl-dir-change').addEventListener('click', chooseDownloadDir);
   $('dl-dir-open').addEventListener('click', function(){ DESKTOP.openDownloadDir(dlDir || undefined); });
 
   function showDlError(err){
@@ -4367,6 +4609,7 @@
     for (var i = 0; i < library.length; i++){
       if (innerOf(library[i].key) === 'vnotes:yt:' + link.videoId){ known = library[i]; break; }
     }
+    takeFolderChoice();
     closeNewSession();
     openDownload(link.videoId, known ? known.key : null);
   });

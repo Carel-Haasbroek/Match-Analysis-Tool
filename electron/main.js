@@ -253,6 +253,24 @@ ipcMain.handle('dl:chooseDir', async (e, current) => {
   });
   return (r.canceled || !r.filePaths.length) ? null : r.filePaths[0];
 });
+/* The folders inside the downloads folder, a few levels deep, as 'a/b' paths - for
+   choosing where clips go. Only reads; hidden and dot folders are left out. */
+ipcMain.handle('dl:folders', (e, dir) => {
+  const root = downloadDir(dir), out = [];
+  const walk = (abs, rel, depth) => {
+    let names;
+    try { names = fs.readdirSync(abs, { withFileTypes: true }); } catch (err) { return; }
+    names.filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach((d) => {
+        const r = rel ? rel + '/' + d.name : d.name;
+        out.push(r);
+        if (depth < 3 && out.length < 500) walk(path.join(abs, d.name), r, depth + 1);
+      });
+  };
+  walk(root, '', 1);
+  return { root, folders: out };
+});
 ipcMain.handle('dl:openDir', (e, dir) => {
   const d = downloadDir(dir);
   try { fs.mkdirSync(d, { recursive: true }); } catch (err) {}
@@ -284,7 +302,7 @@ ipcMain.handle('clip:export', (e, job) => {
     id: job.id, src: job.src, start: job.start, end: job.end, name: job.name,
     sessionName: job.sessionName, rotation: job.rotation, edit: job.edit, quick: !!job.quick,
     duration: job.duration, srcBytes: job.srcBytes,
-    dir: downloadDir(job.dir)
+    dir: downloadDir(job.dir), flat: !!job.flat && typeof job.dir === 'string' && path.isAbsolute(job.dir)
   });
 });
 ipcMain.handle('clip:cancel', () => { exporter.cancel(); return true; });
