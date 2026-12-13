@@ -240,6 +240,19 @@ function sendToWindow(channel, payload){
 /* where downloads and exported clips go unless the person chose somewhere else */
 function defaultDownloadDir(){ return path.join(app.getPath('downloads'), 'Video Notes'); }
 function downloadDir(dir){ return (typeof dir === 'string' && path.isAbsolute(dir)) ? dir : defaultDownloadDir(); }
+/* the downloads folder as saved in Preferences - not whatever a caller says it is */
+function savedDownloadDir(){
+  try { return downloadDir(JSON.parse(store.get('vnotes:prefs') || '{}').downloadDir); }
+  catch (e) { return defaultDownloadDir(); }
+}
+/* a folder inside the downloads folder, from its 'a/b' path; null if it would leave it */
+function insideDownloads(root, sub){
+  const parts = String(sub || '').split(/[\\/]/).map((p) => p.trim()).filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '.' || p === '..' || /[<>:"|?*\u0000-\u001f]/.test(p))) return null;
+  const full = path.join(root, ...parts);
+  const rel = path.relative(root, full);
+  return (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) ? full : null;
+}
 
 ipcMain.handle('tools:status', () => tools.status());
 ipcMain.handle('tools:update', () => tools.updateYtdlp());
@@ -255,8 +268,8 @@ ipcMain.handle('dl:chooseDir', async (e, current) => {
 });
 /* The folders inside the downloads folder, a few levels deep, as 'a/b' paths - for
    choosing where clips go. Only reads; hidden and dot folders are left out. */
-ipcMain.handle('dl:folders', (e, dir) => {
-  const root = downloadDir(dir), out = [];
+ipcMain.handle('dl:folders', () => {
+  const root = savedDownloadDir(), out = [];
   const walk = (abs, rel, depth) => {
     let names;
     try { names = fs.readdirSync(abs, { withFileTypes: true }); } catch (err) { return; }
@@ -271,8 +284,9 @@ ipcMain.handle('dl:folders', (e, dir) => {
   walk(root, '', 1);
   return { root, folders: out };
 });
-ipcMain.handle('dl:openDir', (e, dir) => {
-  const d = downloadDir(dir);
+ipcMain.handle('dl:openDir', (e, dir, sub) => {
+  const d = sub ? insideDownloads(downloadDir(dir), sub) : downloadDir(dir);
+  if (!d) return false;
   try { fs.mkdirSync(d, { recursive: true }); } catch (err) {}
   shell.openPath(d);
   return true;
@@ -298,11 +312,19 @@ ipcMain.handle('ytdl:cancel', () => { downloader.cancel(); return true; });
 
 ipcMain.handle('clip:export', (e, job) => {
   job = job || {};
+  /* a folder inside the downloads folder is resolved here, so it never depends on the
+     window having worked out where that folder is */
+  let dir = downloadDir(job.dir), flat = !!job.flat && typeof job.dir === 'string' && path.isAbsolute(job.dir);
+  if (job.sub){
+    dir = insideDownloads(dir, job.sub);
+    if (!dir) return { ok: false, error: { code: 'folder', message: 'That folder name cannot be used.' } };
+    flat = true;
+  }
   return exporter.exportClip({
     id: job.id, src: job.src, start: job.start, end: job.end, name: job.name,
     sessionName: job.sessionName, rotation: job.rotation, edit: job.edit, quick: !!job.quick,
     duration: job.duration, srcBytes: job.srcBytes,
-    dir: downloadDir(job.dir), flat: !!job.flat && typeof job.dir === 'string' && path.isAbsolute(job.dir)
+    dir, flat
   });
 });
 ipcMain.handle('clip:cancel', () => { exporter.cancel(); return true; });

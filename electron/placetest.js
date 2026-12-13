@@ -41,6 +41,12 @@ const INHERITED_BYTES = fs.readFileSync(INHERITED);
 const VIDEO = path.join(SANDBOX, 'Round_2_Ben.mp4');
 fs.copyFileSync(path.join(__dirname, 'fixtures', 'tiny.mp4'), VIDEO);
 const OUT = path.join(SANDBOX, 'Managed downloads');
+/* two more videos, for a folder choice given up and one made before a restart */
+const VIDEO_C = path.join(SANDBOX, 'Given_up.mp4');
+const VIDEO_D = path.join(SANDBOX, 'After_restart.mp4');
+fs.copyFileSync(VIDEO, VIDEO_C);
+fs.copyFileSync(VIDEO, VIDEO_D);
+let nextVideo = VIDEO;
 
 const asNode = { ELECTRON_RUN_AS_NODE: '1' };
 process.env.VN_TEST_TOOLS = JSON.stringify({
@@ -51,7 +57,7 @@ process.env.VN_TEST_TOOLS = JSON.stringify({
 dialog.showOpenDialog = async (win, opts) => {
   const props = (opts && opts.properties) || [];
   if (props.indexOf('openDirectory') >= 0) return { canceled: false, filePaths: [SQUAD] };
-  return { canceled: false, filePaths: [VIDEO] };
+  return { canceled: false, filePaths: [nextVideo] };
 };
 
 require(path.join(ROOT, 'electron', 'main.js'));
@@ -198,6 +204,79 @@ app.whenReady().then(() => {
       names = await treeNames(win);
       check('All vaults shows everything again', names.length === 2, names);
       check('the downloads folder is said on the editor page', await run(win, `document.getElementById('editor-dl-dir').textContent`) === OUT);
+      check('the folder list is only ever of the downloads folder',
+        await run(win, `window.desktop.downloadFolders('C:\\\\Windows').then(function(r){ return r.root; })`) === OUT);
+
+      const loaded = (name) => waitFor(win, `!document.querySelector('.workspace').classList.contains('hidden') && document.getElementById('file-name').textContent.indexOf(${JSON.stringify(name)}) === 0`, 8000);
+      const addNote = async (text) => {
+        await run(win, `document.getElementById('session-tab').click()`);
+        await wait(500);
+        await run(win, `(function(){
+          document.getElementById('mark-btn').click();
+          setTimeout(function(){
+            document.getElementById('note-text').value = ${JSON.stringify(text)};
+            document.getElementById('save-btn').click();
+          }, 400);
+        })()`);
+        await wait(2000);
+      };
+      const notesOf = (stem) => walk(SQUAD).filter((p) => /notes\..+\.json$/.test(p) && p.indexOf(stem) >= 0).map((p) => path.relative(SQUAD, p));
+
+      console.log('\na folder choice that was given up');
+      await pick(win, 'vault-switch', squadId);   /* the steps above made the other vault the default */
+      await wait(1200);
+      await run(win, `document.getElementById('recent-btn').click()`);
+      await wait(300);
+      await run(win, `document.getElementById('new-session-btn').click()`);
+      await wait(400);
+      await pick(win, 'segment-folder', 'Comp 2026');
+      await run(win, `document.getElementById('segment-cancel').click()`);
+      nextVideo = VIDEO_C;
+      await run(win, `document.getElementById('editor-btn').click()`);
+      await wait(300);
+      await run(win, `document.getElementById('editor-open-btn').click()`);
+      await loaded('Given_up');
+      await wait(800);
+      await addNote('Elbows in');
+      let where = notesOf('Given_up');
+      check('a video opened after Cancel is not put in that folder', where.length === 1 && where[0].indexOf('Comp 2026') < 0, where);
+
+      console.log('\na folder choice kept across a restart');
+      await run(win, `document.getElementById('recent-btn').click()`);
+      await wait(300);
+      await run(win, `document.getElementById('new-session-btn').click()`);
+      await wait(400);
+      await pick(win, 'segment-folder', 'Comp 2026');
+      nextVideo = VIDEO_D;
+      await run(win, `document.getElementById('segment-file-btn').click()`);
+      await loaded('After_restart');
+      await wait(1000);
+      check('nothing is on disk before the first note', notesOf('After_restart').length === 0);
+      await run(win, `location.reload()`);
+      await wait(2500);
+      await run(win, `[].slice.call(document.querySelectorAll('#recent-list .recent-row')).filter(function(r){ return r.textContent.indexOf('After_restart') >= 0; })[0].click()`);
+      await loaded('After_restart');
+      await wait(800);
+      await addNote('Base wider');
+      where = notesOf('After_restart');
+      check('its first note after a restart still lands in the folder', where.length === 1 && where[0].indexOf('Comp 2026') === 0, where);
+      check('and the library no longer waits to place it', await run(win,
+        `window.storage.get('vnotes:index').then(function(r){ return JSON.parse(r.value).filter(function(e){ return e.placeIn !== undefined; }).length; })`) === 0);
+
+      console.log('\na downloads subfolder, straight after a start');
+      await run(win, `document.getElementById('tab-clips').click()`);
+      await wait(600);
+      await pick(win, 'clip-dest', 'dlf:For Ben');
+      await run(win, `location.reload()`);
+      await wait(2200);
+      await run(win, `[].slice.call(document.querySelectorAll('#recent-list .recent-row')).filter(function(r){ return r.textContent.indexOf('After_restart') >= 0; })[0].click()`);
+      await loaded('After_restart');
+      await wait(800);
+      await run(win, `document.getElementById('tab-clips').click()`);
+      await makeAndExport(0.4, 1.4);
+      const benClips = fs.readdirSync(path.join(OUT, 'For Ben')).filter((n) => /\.mp4$/.test(n));
+      check('the clip goes into it, not into Clips/<session>', benClips.length === 2, benClips);
+      check('the Inherited session is still byte for byte the same', fs.readFileSync(INHERITED).equals(INHERITED_BYTES));
     } catch (err) {
       failures++;
       console.log('  FAIL test ran without throwing  -> ' + (err && err.stack || err));

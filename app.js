@@ -601,6 +601,7 @@
 
     source = src;
     videoKey = src.key;
+    notesLoadedFor = null;      /* notes still holds the last session's until the read below */
     currentLabel = src.label;
     fileNameEl.textContent = src.label;
     fileNameEl.title = src.url || src.label;
@@ -665,6 +666,7 @@
 
     store.get(videoKey).then(function(saved){
       notes = Array.isArray(saved) ? saved : [];
+      notesLoadedFor = videoKey;
       renderNotes();
       renderMarks();
       touchLibrary();
@@ -884,6 +886,7 @@
 
   function showStart(){
     wantEditor = false;
+    pendingFolder = null;
     homeView.classList.remove('hidden');
     editorHome.classList.add('hidden');
     workspace.classList.add('hidden');
@@ -905,6 +908,7 @@
 
   function showEditorHome(){
     wantEditor = true;
+    pendingFolder = null;
     homeView.classList.add('hidden');
     workspace.classList.add('hidden');
     editorHome.classList.remove('hidden');
@@ -1005,14 +1009,16 @@
     for (var i = 0; i < library.length; i++){
       if (library[i].key === source.key){ entry = library.splice(i, 1)[0]; break; }
     }
-    var claim = pendingFolder;
-    pendingFolder = null;                 /* for the very next session opened, and only that */
+    /* The folder from New session is for the very next session opened, and only that -
+       decided once its own notes have been read, never on the previous session's. */
+    var claim = null;
+    if (pendingFolder && notesLoadedFor === source.key){ claim = pendingFolder; pendingFolder = null; }
     if (!entry){
       entry = { key: source.key, kind: source.kind };
       if (claim && !notes.length &&
           (vaultOf(source.key) || onlyVault()) === (claim.vault || onlyVault())){
         entry.folder = claim.folder;
-        placeAfterSave[source.key] = claim.folder;
+        entry.placeIn = claim.folder;     /* moved there once it exists on disk */
       }
     }
     entry.label = source.label;
@@ -1702,6 +1708,8 @@
   function setEntryFolder(entry, folder){
     entry.folder = folder || '';
     if (!entry.folder) delete entry.folder;
+    /* not on disk yet: where it goes when it is follows the latest choice */
+    if (typeof entry.placeIn === 'string') entry.placeIn = entry.folder || '';
     saveLibrary();
     /* on the desktop the folder is real: move the directory to match */
     if (DESKTOP.moveSession){
@@ -2460,7 +2468,7 @@
   /* The folder picked in the New session window, for the session it opens. Only ever
      applied to a session that is new and has no notes yet - an existing one is never
      moved from here. The directory is moved once it exists, which is at the first note. */
-  var pendingFolder = null, placeAfterSave = {};
+  var pendingFolder = null, notesLoadedFor = null;
   function folderLabel(f){ return String(f).split('/').join(' / '); }
   function renderSegmentFolders(keep){
     var sel = $('segment-folder');
@@ -2513,11 +2521,12 @@
     pendingFolder = f && f !== NEW_FOLDER_OPTION ? { vault: defaultVault(), folder: f } : null;
   }
   function placeSession(key){
-    if (!(key in placeAfterSave) || !DESKTOP.moveSession) return;
-    var to = placeAfterSave[key];
-    Promise.resolve(DESKTOP.moveSession(key, to)).then(function(ok){
+    var e = entryFor(key);
+    if (!e || typeof e.placeIn !== 'string' || !DESKTOP.moveSession) return;
+    Promise.resolve(DESKTOP.moveSession(key, e.placeIn)).then(function(ok){
       if (!ok) return;                    /* not on disk yet: tried again at the next save */
-      delete placeAfterSave[key];
+      delete e.placeIn;
+      saveLibrary();
       return loadFolders().then(renderRecent);
     });
   }
@@ -2546,8 +2555,9 @@
   }
 
   $('new-session-btn').addEventListener('click', openNewSession);
-  $('segment-cancel').addEventListener('click', closeNewSession);
-  wireModal(newSessionModal, closeNewSession);
+  $('segment-cancel').addEventListener('click', cancelNewSession);
+  function cancelNewSession(){ pendingFolder = null; closeNewSession(); }
+  wireModal(newSessionModal, cancelNewSession);
 
   /* the times only exist when you say you want part of the video */
   $('segment-toggle').addEventListener('change', function(){
@@ -2826,6 +2836,11 @@
     vaultView = pick === '*' ? '' : pick;
     savePrefs();
     var v = vaultView ? vaultById(vaultView) : null;
+    if (v && v.writable === false){
+      setNotice('“' + v.name + '” is read-only for you, so new sessions still go into “' +
+                vaultName(defaultVault()) + '”.', 12000);
+      v = null;
+    }
     var then = (v && !v.isDefault && DESKTOP.vaultDefault)
       ? Promise.resolve(DESKTOP.vaultDefault(v.id)).then(function(){ newSessionVault = ''; return refreshVaults(); })
       : Promise.resolve();
@@ -3871,11 +3886,13 @@
     return rel ? String(root).replace(/[\\/]+$/, '') + '\\' + rel.split('/').join('\\') : root;
   }
   function clipTarget(){
-    if (clipDest.indexOf('dlf:') === 0 && dlRoot) return { dir: joinPath(dlRoot, clipDest.slice(4)), flat: true };
+    if (clipDest.indexOf('dlf:') === 0) return { dir: dlDir || undefined, sub: clipDest.slice(4), flat: true };
     if (clipDest.indexOf('v:') === 0){
       var bar = clipDest.indexOf('|');
       var v = vaultById(clipDest.slice(2, bar));
       if (v && v.available && v.path) return { dir: joinPath(v.path, clipDest.slice(bar + 1)), flat: true };
+      return { error: 'The vault “' + ((v && v.name) || 'chosen') + '” is not available. ' +
+                      'Connect it, or pick another place under Save clips to.' };
     }
     return { dir: dlDir || undefined, flat: false };
   }
@@ -3919,11 +3936,13 @@
     }
     if (values.indexOf(clipDest) < 0 && clipDest.indexOf('v:') === 0){
       var bar = clipDest.indexOf('|'), other = vaultById(clipDest.slice(2, bar));
-      if (other && other.available){
-        opt(group('Vault: ' + other.name), clipDest, folderLabel(clipDest.slice(bar + 1)) || 'Top of the vault');
+      if (other){
+        /* kept even while it is offline, so the choice does not drift from day to day */
+        opt(group('Vault: ' + other.name + (other.available ? '' : ' (not available)')), clipDest,
+            folderLabel(clipDest.slice(bar + 1)) || 'Top of the vault');
       }
     }
-    if (values.indexOf(clipDest) < 0) clipDest = 'dl:';
+    if (values.indexOf(clipDest) < 0){ clipDest = 'dl:'; savePrefs(); }
     sel.value = clipDest;
   }
   $('clip-dest').addEventListener('change', function(){
@@ -3962,6 +3981,7 @@
     var key = videoKey;
     var made = { start: c.start, end: c.end, sig: clipSig(c) };
     var target = clipTarget();
+    if (target.error){ setNotice(target.error, 12000); return Promise.resolve(false); }
     exportingId = c.id;
     clipJobs[c.id] = { percent: 0 };
     renderClips();
@@ -3970,7 +3990,7 @@
       sessionName: displayName() || source.label, rotation: rotation, quick: quickCut,
       edit: ClipEdit.normaliseEdit(c.edit) || undefined,
       duration: player ? player.getDuration() : 0, srcBytes: source.fileSize || 0,
-      dir: target.dir, flat: target.flat || undefined
+      dir: target.dir, sub: target.sub || undefined, flat: target.flat || undefined
     })).then(function(r){
       exportingId = null;
       var here = key === videoKey;
@@ -4016,7 +4036,11 @@
     })(0);
   }
   $('clips-all-btn').addEventListener('click', exportAllClips);
-  $('clips-folder-btn').addEventListener('click', function(){ DESKTOP.openDownloadDir(clipTarget().dir); });
+  $('clips-folder-btn').addEventListener('click', function(){
+    var t = clipTarget();
+    if (t.error){ setNotice(t.error, 12000); return; }
+    DESKTOP.openDownloadDir(t.dir, t.sub);
+  });
   $('clips-quick').addEventListener('change', function(){
     quickCut = this.checked;
     savePrefs();
@@ -4463,6 +4487,7 @@
 
   function closeDownload(){
     if (dl && dl.running) return;                    /* only the Cancel button stops a download */
+    pendingFolder = null;                            /* given up: the folder was for that video */
     $('download-modal').classList.remove('open');
     dl = null;
   }

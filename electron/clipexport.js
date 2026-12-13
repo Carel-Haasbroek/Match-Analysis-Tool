@@ -163,6 +163,15 @@ function parseProgress(line){
   return null;
 }
 
+/* Whether ffmpeg made nothing worth keeping. A newer ffmpeg writes the file's header even
+   when there is nothing to put in it, so the size alone does not say. What does: it
+   reported progress, and in it neither a frame nor any time was encoded. A run that
+   reported no progress at all is judged on the size only, as before. */
+function looksEmpty(o){
+  if (!o || !o.size) return true;
+  return !!o.reported && !(o.frames > 0) && !(o.encoded > 0);
+}
+
 function classifyError(text){
   const t = String(text || '');
   const rules = [
@@ -245,7 +254,7 @@ function createExporter(opts){
     /* what ffmpeg reports is the length of what it writes, which slow motion makes longer */
     const outLen = len / ((edit && edit.speed) || 1);
 
-    let lastSent = 0, encoded = 0, frames = 0;
+    let lastSent = 0, encoded = 0, frames = 0, reported = false;
     const send = (percent, force) => {
       const now = Date.now();
       if (!force && now - lastSent < 150) return;
@@ -258,6 +267,7 @@ function createExporter(opts){
       onStart(h){ active = h; send(0, true); },
       onLine(line){
         const p = parseProgress(line);
+        if (p || /^out_time=/.test(String(line || '').trim())) reported = true;
         if (p && typeof p.frame === 'number') frames = Math.max(frames, p.frame);
         if (p && typeof p.time === 'number') encoded = Math.max(encoded, p.time);
         if (p && typeof p.time === 'number') send(Math.max(0, Math.min(99, p.time / outLen * 100)));
@@ -271,10 +281,7 @@ function createExporter(opts){
 
     let size = 0;
     try { size = fs.statSync(part).size; } catch (e) {}
-    /* a newer ffmpeg writes the file's header even when there is nothing to put in it,
-       so a few hundred bytes with no time and no frames encoded is no clip either */
-    if (size && size < 2048 && encoded <= 0 && frames <= 0) size = 0;
-    if (!size){ discard(); return fail('empty', 'There is nothing in the video at that point, so no clip was made.'); }
+    if (looksEmpty({ size, reported, frames, encoded })){ discard(); return fail('empty', 'There is nothing in the video at that point, so no clip was made.'); }
 
     /* the name was free when this started; make sure it still is */
     let target = final;
@@ -293,6 +300,6 @@ function createExporter(opts){
 }
 
 module.exports = {
-  safeFileName, uniquePath, rotationFilter, normaliseRotation, orientationFilters, cropFilter,
+  safeFileName, uniquePath, looksEmpty, rotationFilter, normaliseRotation, orientationFilters, cropFilter,
   tempoFilters, buildClipArgs, parseProgress, classifyError, createExporter
 };

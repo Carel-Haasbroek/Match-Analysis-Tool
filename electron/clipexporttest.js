@@ -188,6 +188,12 @@ function readingOutput(){
   eq('the end is the end', cx.parseProgress('progress=end').done, true);
   eq('the middle is not', cx.parseProgress('progress=continue'), null);
   eq('a time ffmpeg does not know yet is not a time', cx.parseProgress('out_time=N/A'), null);
+  eq('a frame count is read', cx.parseProgress('frame=48').frame, 48);
+  ok('a file with frames is a clip, however small', !cx.looksEmpty({ size: 900, reported: true, frames: 3, encoded: 0 }));
+  ok('so is one with time but no frame count (sound only)', !cx.looksEmpty({ size: 900, reported: true, frames: 0, encoded: 1.2 }));
+  ok('a header with nothing encoded is not', cx.looksEmpty({ size: 262, reported: true, frames: 0, encoded: 0 }));
+  ok('nor is a large one with nothing encoded', cx.looksEmpty({ size: 50000, reported: true, frames: 0, encoded: 0 }));
+  ok('a run that said nothing is judged on its size', !cx.looksEmpty({ size: 300, reported: false }) && cx.looksEmpty({ size: 0, reported: false }));
   eq('nothing is nothing', cx.parseProgress(''), null);
 
   const cases = [

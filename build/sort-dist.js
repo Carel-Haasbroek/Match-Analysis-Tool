@@ -69,7 +69,12 @@ function main(){
 function reportTools(){
   const dir = path.join(DIST, 'win-unpacked', 'resources', 'tools');
   if (!fs.existsSync(path.join(DIST, 'win-unpacked'))) return;
-  const missing = ['yt-dlp.exe', 'qjs.exe', 'ffmpeg.exe'].filter((f) => !fs.existsSync(path.join(dir, f)));
+  /* a leftover from an earlier build would also be there, so it counts only if it is the
+     same file as the one this build was given in build/tools */
+  const given = path.join(__dirname, 'tools');
+  const size = (p) => { try { return fs.statSync(p).size; } catch (e) { return -1; } };
+  const missing = ['yt-dlp.exe', 'qjs.exe', 'ffmpeg.exe'].filter((f) =>
+    size(path.join(dir, f)) < 0 || size(path.join(dir, f)) !== size(path.join(given, f)));
   if (!missing.length){ console.log('video tools: bundled (yt-dlp, QuickJS, ffmpeg)'); return; }
   console.log('');
   console.log('!! This build has NO ' + missing.join(', ') + ': downloading and cutting clips will');
