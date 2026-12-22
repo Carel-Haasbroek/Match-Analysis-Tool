@@ -6,8 +6,9 @@
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node electron/packtest.js && node electron/selftest.js && node electron/storetest.js && node electron/synctest.js && node electron/summarytest.js",
-    "dist": "electron-builder && node build/sort-dist.js",
+    "test": "node electron/packtest.js && node electron/selftest.js && node electron/storetest.js && node electron/synctest.js && node electron/summarytest.js && node electron/recordstest.js && node electron/ytdltest.js && node electron/clipedittest.js && node electron/themetest.js && node electron/clipexporttest.js && node electron/fetchtoolstest.js",
+    "tools": "node build/fetch-tools.js",
+    "dist": "node build/fetch-tools.js && electron-builder && node build/sort-dist.js",
     "icon": "node build/make-icon.js"
   },
   "devDependencies": {
@@ -37,10 +38,35 @@
       "electron/folderstore.js",
       "electron/vaults.js",
       "electron/vaultstore.js",
+      "electron/tools.js",
+      "electron/proc.js",
+      "electron/ytdl.js",
+      "electron/clipexport.js",
       "app.html",
       "styles.css",
+      "clipedit.js",
       "app.js",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/tools",
+        "to": "tools",
+        "filter": [
+          "yt-dlp.exe",
+          "qjs.exe",
+          "ffmpeg.exe",
+          "FFMPEG-LICENSE.txt"
+        ]
+      },
+      {
+        "from": "build/tools.json",
+        "to": "tools/tools.json"
+      },
+      {
+        "from": "THIRD-PARTY-NOTICES.md",
+        "to": "tools/THIRD-PARTY-NOTICES.md"
+      }
     ],
     "win": {
       "target": [

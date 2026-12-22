@@ -4,3 +4,4 @@ dist/
 Notes/
 App/
 *.exe
+build/tools/

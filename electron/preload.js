@@ -48,5 +48,30 @@ contextBridge.exposeInMainWorld('desktop', {
   folderRemove: (id, rel) => ipcRenderer.invoke('folder:remove', id, rel),
   sessionWritable: (key) => ipcRenderer.invoke('session:writable', key),
   moveToVault: (key, toVaultId, groupPath) =>
-    ipcRenderer.invoke('session:toVault', key, toVaultId, groupPath)
+    ipcRenderer.invoke('session:toVault', key, toVaultId, groupPath),
+
+  /* downloading a YouTube video and cutting clips. The programs that do it live in the
+     main process; the page only ever hands over a link, or a file and two times. */
+  toolsStatus: () => ipcRenderer.invoke('tools:status'),
+  toolsUpdate: () => ipcRenderer.invoke('tools:update'),
+  downloadDir: () => ipcRenderer.invoke('dl:defaultDir'),
+  chooseDownloadDir: (current) => ipcRenderer.invoke('dl:chooseDir', current),
+  openDownloadDir: (dir, sub) => ipcRenderer.invoke('dl:openDir', dir, sub),
+  downloadFolders: () => ipcRenderer.invoke('dl:folders'),
+  showInFolder: (file) => ipcRenderer.invoke('shell:show', file),
+  probeVideo: (link) => ipcRenderer.invoke('ytdl:probe', link),
+  downloadVideo: (link, opts) => ipcRenderer.invoke('ytdl:start', link, opts),
+  cancelDownload: () => ipcRenderer.invoke('ytdl:cancel'),
+  onDownloadProgress: (cb) => {
+    const h = (e, p) => cb(p);
+    ipcRenderer.on('ytdl:progress', h);
+    return () => ipcRenderer.removeListener('ytdl:progress', h);
+  },
+  exportClip: (job) => ipcRenderer.invoke('clip:export', job),
+  cancelClip: () => ipcRenderer.invoke('clip:cancel'),
+  onClipProgress: (cb) => {
+    const h = (e, p) => cb(p);
+    ipcRenderer.on('clip:progress', h);
+    return () => ipcRenderer.removeListener('clip:progress', h);
+  }
 });

@@ -20,6 +20,13 @@
 
   var $ = function(id){ return document.getElementById(id); };
 
+  /* A colour of the look in use, for the few things drawn on a canvas, which cannot use the
+     stylesheet's variables directly. The fallback is the default look's colour. */
+  function themeColor(name, fallback){
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+    return (v && v.trim()) || fallback;
+  }
+
   var video = $('video'), ytHolder = $('yt-holder');
   var canvas = $('draw-canvas'), ctx = canvas.getContext('2d');
   var frameBuf = document.createElement('canvas'), fctx = frameBuf.getContext('2d');
@@ -75,7 +82,7 @@
 
   /* name, label, and the three colours the swatch shows */
   var THEMES = [
-    { id:'',          name:'Neo retro',  swatch:['#120d1f','#ff4d9d','#3ce8e0'] },
+    { id:'',          name:'Neo retro',  swatch:['#171326','#e8689f','#6fcfc8'] },
     { id:'dos',       name:'MS-DOS',     swatch:['#000000','#33ff33','#1f7a1f'] },
     { id:'win95',     name:'Windows 95', swatch:['#008080','#c0c0c0','#000080'] },
     { id:'amber',     name:'Amber CRT',  swatch:['#0d0700','#ffb000','#7a4a11'] },
@@ -144,6 +151,21 @@
 
   /* Which vault a new session goes into. The renderer learns it from the list. */
   var vaults = [], newSessionVault = '';
+  /* The vault picked in the top bar: Home and the editor show only its sessions. Empty
+     means every vault. Choosing one also makes it where new sessions go. */
+  var vaultView = '';
+  function vaultById(id){
+    for (var i = 0; i < vaults.length; i++) if (vaults[i].id === id) return vaults[i];
+    return null;
+  }
+  function viewing(){
+    var v = vaultView && vaults.length > 1 ? vaultById(vaultView) : null;
+    return v && v.available ? v.id : '';
+  }
+  function inView(e){
+    var v = viewing();
+    return !v || (e.vault || (vaults.length ? vaults[0].id : '')) === v;
+  }
   function defaultVault(){
     if (newSessionVault) return newSessionVault;
     for (var i = 0; i < vaults.length; i++) if (vaults[i].isDefault) return vaults[i].id;
@@ -552,6 +574,8 @@
     markBtn.title = READONLY_TITLE;
     renderNotes();              /* rebuilds comment composers/delete buttons, which read sessionWritable */
     applySummaryAccess();
+    updateClipUi();             /* the clips list is the same kind of thing: look, don't touch */
+    renderClips();
   }
 
   function applySummaryAccess(){
@@ -577,6 +601,7 @@
 
     source = src;
     videoKey = src.key;
+    notesLoadedFor = null;      /* notes still holds the last session's until the read below */
     currentLabel = src.label;
     fileNameEl.textContent = src.label;
     fileNameEl.title = src.url || src.label;
@@ -591,6 +616,7 @@
     rate = 1;
     rotation = 0;
     clipIn = clipOut = null;
+    resetClips();          /* the last session's clips are not this one's */
     noticeUntil = 0; /* a new source supersedes any notice about the previous one */
     setStatus(src.kind === 'youtube' ? 'Loading the YouTube player…' : '');
 
@@ -627,6 +653,7 @@
       var prev = lastSyncTime;      /* read before syncOverlay advances it */
       syncOverlay(t);
       considerStop(prev, t);
+      markClipAt(t);
     };
 
     p.onPlayState = function(playing){
@@ -639,6 +666,7 @@
 
     store.get(videoKey).then(function(saved){
       notes = Array.isArray(saved) ? saved : [];
+      notesLoadedFor = videoKey;
       renderNotes();
       renderMarks();
       touchLibrary();
@@ -659,6 +687,7 @@
     });
     writabilityCheck = checkSessionWritable();
     loadSummary();
+    loadClips();
   }
 
   function loadFileVideo(file, expectKey){
@@ -670,23 +699,29 @@
 
   /* The desktop route: a remembered path, streamed. The key is still name + size,
      so a video reopened this way lands on the notes it already had. */
-  function loadFilePath(info, expectKey){
+  /* extra, for a video this app has just downloaded: { vault } is where the session
+     goes (the vault of the YouTube session it came from), { downloadedFrom } is where
+     the file came from, kept on the session so it is never a mystery */
+  function loadFilePath(info, expectKey, extra){
     openFileDescriptor({
       name: info.name, size: info.size, url: info.url, revoke: false, path: info.path
-    }, expectKey);
+    }, expectKey, extra);
   }
 
-  function openFileDescriptor(d, expectKey){
+  function openFileDescriptor(d, expectKey, extra){
+    extra = extra || {};
     /* reopening a known session keys into the vault it actually lives in, not
        whichever vault is currently default - the file only reads as "different" now
        when it genuinely is, not because of which vault it happened to be filed under */
-    var key = keyFor({ name: d.name, size: d.size }, expectKey ? vaultOf(expectKey) : undefined);
+    var vaultId = expectKey ? vaultOf(expectKey) : extra.vault;
+    var key = keyFor({ name: d.name, size: d.size }, vaultId);
     pendingNotice = (expectKey && expectKey !== key)
       ? 'That is a different file — starting a fresh set of notes.'
       : '';
     openSource(function(){ return createFileSource(d); }, {
       kind: 'file', key: key, label: d.name,
-      fileName: d.name, fileSize: d.size, filePath: d.path || null
+      fileName: d.name, fileSize: d.size, filePath: d.path || null,
+      downloadedFrom: extra.downloadedFrom || null
     });
   }
 
@@ -800,6 +835,7 @@
   function chooseVideo(expectKey){
     DESKTOP.openVideo().then(function(info){
       if (info) loadFilePath(info, expectKey || null);
+      else pendingFolder = null;
     });
   }
   videoWrap.addEventListener('dragover', function(e){ e.preventDefault(); });
@@ -824,21 +860,138 @@
 
   /* ---------- start screen + library ---------- */
   /* Home and the player are alternate views of the whole page, not an overlay. */
+  /* Three views along the top: Home (sessions), the Video editor, and - once a video is
+     open - its Notes. The editor is the same player with the Clips tab as the whole side
+     panel and the note-taking put away; its clips are the video's own, so a clip made in
+     one view is there in the other. `wantEditor` says which way the next video opens. */
+  var editorHome = $('editor-home');
+  var wantEditor = false;
+  var editing = false;
+
+  function paintTopTabs(which){
+    [['recent-btn', 'home'], ['editor-btn', 'editor'], ['session-tab', 'session']].forEach(function(t){
+      var on = t[1] === which;
+      $(t[0]).classList.toggle('selected', on);
+      $(t[0]).setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('session-tab').classList.toggle('hidden', !player);
+  }
+
+  function setEditing(on){
+    editing = !!on;
+    document.querySelector('.app').classList.toggle('editing', editing);
+    if (editing && clipsTabAvailable()) showTab('clips');
+    if (!editing && clipTab === 'clips' && !player) showTab('notes');
+  }
+
   function showStart(){
+    wantEditor = false;
+    pendingFolder = null;
     homeView.classList.remove('hidden');
+    editorHome.classList.add('hidden');
     workspace.classList.add('hidden');
     startClose.classList.toggle('hidden', !player);
     $('view-summary-btn').classList.add('hidden');
+    paintTopTabs('home');
     renderRecent();
     loadFolders().then(renderSessionTree);
   }
   function hideStart(){
     homeView.classList.add('hidden');
+    editorHome.classList.add('hidden');
     workspace.classList.remove('hidden');
-    $('view-summary-btn').classList.remove('hidden');
+    var edit = wantEditor && !!source && source.kind === 'file';
+    setEditing(edit);
+    $('view-summary-btn').classList.toggle('hidden', edit);
+    paintTopTabs(edit ? 'editor' : 'session');
+  }
+
+  function showEditorHome(){
+    wantEditor = true;
+    pendingFolder = null;
+    homeView.classList.add('hidden');
+    workspace.classList.add('hidden');
+    editorHome.classList.remove('hidden');
+    $('view-summary-btn').classList.add('hidden');
+    $('editor-dl-error').textContent = '';
+    refreshDownloadDir();
+    /* a YouTube video that is open can be downloaded from here in one step */
+    if (source && source.kind === 'youtube' && source.videoId && !$('editor-url').value){
+      $('editor-url').value = 'https://www.youtube.com/watch?v=' + source.videoId;
+    }
+    paintTopTabs('editor');
+    renderEditorList();
+    refreshEditorTools();
+  }
+
+  /* the videos on this computer, newest first: the ones the editor can cut */
+  function renderEditorList(){
+    var list = $('editor-list');
+    list.innerHTML = '';
+    var files = library.filter(function(e){ return e.kind === 'file' && e.filePath && inView(e); });
+    $('editor-empty').classList.toggle('hidden', files.length > 0);
+    files.forEach(function(entry){
+      var row = el('div', 'recent-row plain');
+      if (entry.missing) row.classList.add('missing');
+      var kind = el('span', 'recent-kind ' + (entry.downloadedFrom ? 'yt' : 'file'), entry.downloadedFrom ? 'YT' : 'FILE');
+      kind.title = entry.downloadedFrom ? 'Downloaded from YouTube' : 'A video file';
+      var main = el('div', 'recent-main');
+      main.appendChild(el('div', 'recent-label', entryName(entry)));
+      var made = entry.clipFiles ? Object.keys(entry.clipFiles).length : 0;
+      var bits = [];
+      if (made) bits.push(made + ' clip' + (made === 1 ? '' : 's') + ' saved');
+      if (entry.lastOpened) bits.push(relTime(entry.lastOpened));
+      bits.push(entry.fileName || entry.filePath);
+      main.appendChild(el('div', 'recent-meta', bits.join(' · ')));
+      if (entry.missing) main.appendChild(el('div', 'recent-missing', 'Video not found at ' + entry.filePath));
+      row.appendChild(kind);
+      row.appendChild(main);
+      row.addEventListener('click', function(){ wantEditor = true; openEntry(entry); });
+      list.appendChild(row);
+    });
+  }
+
+  function refreshEditorTools(){
+    var line = $('editor-tools');
+    if (!DESKTOP.toolsStatus){ line.textContent = ''; return; }
+    Promise.resolve(DESKTOP.toolsStatus()).then(function(s){
+      if (!s){ line.textContent = ''; return; }
+      var y = s.ytdlp && s.ytdlp.version, f = s.ffmpeg && s.ffmpeg.version;
+      line.textContent = (y ? 'Downloader ' + y : 'The downloader is not installed') + ' · ' +
+                         (f ? 'cutter ' + f : 'the cutter is not installed');
+      line.classList.toggle('missing', !y || !f);
+    });
   }
 
   $('recent-btn').addEventListener('click', showStart);
+  $('editor-btn').addEventListener('click', function(){
+    if (clipsAvailable()){ wantEditor = true; hideStart(); return; }
+    showEditorHome();
+  });
+  $('session-tab').addEventListener('click', function(){
+    if (!player) return;
+    wantEditor = false;
+    hideStart();
+    showTab('notes');
+  });
+  $('editor-change-btn').addEventListener('click', showEditorHome);
+  $('editor-open-btn').addEventListener('click', function(){ wantEditor = true; chooseVideo(null); });
+  $('editor-dl-form').addEventListener('submit', function(e){
+    e.preventDefault();
+    var link = parseYouTube($('editor-url').value);
+    if (!link){
+      $('editor-dl-error').textContent = 'Paste the link of a YouTube video first.';
+      $('editor-url').focus();
+      return;
+    }
+    $('editor-dl-error').textContent = '';
+    var known = null;
+    for (var i = 0; i < library.length; i++){
+      if (innerOf(library[i].key) === 'vnotes:yt:' + link.videoId){ known = library[i]; break; }
+    }
+    wantEditor = true;
+    openDownload(link.videoId, known ? known.key : null);
+  });
   $('session-filter').addEventListener('input', renderSessionTree);
   startClose.addEventListener('click', function(){ if (player) hideStart(); });
 
@@ -856,7 +1009,18 @@
     for (var i = 0; i < library.length; i++){
       if (library[i].key === source.key){ entry = library.splice(i, 1)[0]; break; }
     }
-    if (!entry) entry = { key: source.key, kind: source.kind };
+    /* The folder from New session is for the very next session opened, and only that -
+       decided once its own notes have been read, never on the previous session's. */
+    var claim = null;
+    if (pendingFolder && notesLoadedFor === source.key){ claim = pendingFolder; pendingFolder = null; }
+    if (!entry){
+      entry = { key: source.key, kind: source.kind };
+      if (claim && !notes.length &&
+          (vaultOf(source.key) || onlyVault()) === (claim.vault || onlyVault())){
+        entry.folder = claim.folder;
+        entry.placeIn = claim.folder;     /* moved there once it exists on disk */
+      }
+    }
     entry.label = source.label;
     entry.videoId = source.videoId || null;
     entry.url = source.url || null;
@@ -864,6 +1028,7 @@
     entry.fileSize = source.fileSize || null;
     if (source.filePath) entry.filePath = source.filePath;
     if (source.segment) entry.segment = source.segment;
+    if (source.downloadedFrom) entry.downloadedFrom = source.downloadedFrom;
     entry.noteCount = notes.length;
     entry.lastOpened = Date.now();
     library.unshift(entry);
@@ -956,15 +1121,18 @@
 
   function renderHomeRecent(){
     recentList.innerHTML = '';
-    if (!library.length){
+    var list = library.filter(inView);
+    if (!list.length){
       var empty = document.createElement('div');
       empty.className = 'recent-empty';
-      empty.textContent = 'Nothing yet. Open a video or a link and it shows up here.';
+      empty.textContent = library.length
+        ? 'Nothing in this vault yet. Open a video or a link and it shows up here.'
+        : 'Nothing yet. Open a video or a link and it shows up here.';
       recentList.appendChild(empty);
       return;
     }
 
-    library.slice(0, RECENT_ON_HOME).forEach(function(entry){
+    list.slice(0, RECENT_ON_HOME).forEach(function(entry){
       var row = document.createElement('div');
       row.className = 'recent-row plain';
 
@@ -1040,6 +1208,7 @@
                  treePathOf(e).toLowerCase().indexOf(q) >= 0;
         })
       : library;
+    shown = shown.filter(inView);
 
     var root = node('', '', '');
 
@@ -1071,6 +1240,7 @@
     /* folders first, so an empty one still draws */
     vaults.forEach(function(v){
       if (!v.available) return;
+      if (viewing() && v.id !== viewing()) return;
       (folderIndex[v.id] || []).forEach(function(f){
         if (q && f.toLowerCase().indexOf(q) < 0 &&
             (vaultName(v.id) || '').toLowerCase().indexOf(q) < 0) return;
@@ -1079,7 +1249,7 @@
     });
     shown.forEach(function(e){ nodeFor(e.vault || onlyVault(), folderOf(e)).entries.push(e); });
 
-    if (!library.length && !Object.keys(root.kids).length){
+    if (!shown.length && !q && !Object.keys(root.kids).length){
       host.appendChild(emptyLine('Nothing yet. Open a video or a link and it shows up here.'));
       return;
     }
@@ -1538,6 +1708,8 @@
   function setEntryFolder(entry, folder){
     entry.folder = folder || '';
     if (!entry.folder) delete entry.folder;
+    /* not on disk yet: where it goes when it is follows the latest choice */
+    if (typeof entry.placeIn === 'string') entry.placeIn = entry.folder || '';
     saveLibrary();
     /* on the desktop the folder is real: move the directory to match */
     if (DESKTOP.moveSession){
@@ -1581,9 +1753,23 @@
     if (e.code === 'Space'){ e.preventDefault(); playBtn.click(); }
     if (e.key === 'ArrowLeft') backBtn.click();
     if (e.key === 'ArrowRight') fwdBtn.click();
-    if (e.key === 'n' || e.key === 'N') playToNextNote();
+    if ((e.key === 'n' || e.key === 'N') && !editing) playToNextNote();
     if (e.key === 'm' || e.key === 'M') muteBtn.click();
     if (e.key === 'r' || e.key === 'R') rotateBtn.click();
+    /* I and O mark where a clip starts and ends, C adds it - whenever the clip controls
+       are on screen, which is a video file or a whole YouTube video, and never while
+       drawing, or with a modifier held (Ctrl+C is copy) */
+    if (!drawing && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !$('clip-control').classList.contains('hidden') &&
+        !document.querySelector('.lightbox.open')){
+      var k = e.key.toLowerCase();
+      if (k === 'i') $('clip-in-btn').click();
+      if (k === 'o') $('clip-out-btn').click();
+      if (k === 'c'){
+        var go = $('clip-add-btn').classList.contains('hidden') ? $('clip-make-btn') : $('clip-add-btn');
+        if (!go.disabled) go.click();
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && drawing){
       e.preventDefault();
       shapes.pop();
@@ -1595,7 +1781,7 @@
   markBtn.addEventListener('click', enterDraw);
 
   function enterDraw(){
-    if (!player || !sessionWritable) return;
+    if (!player || !sessionWritable || editing) return;     /* the editor takes no notes */
     clearHideTimer();
     overlayRemaining = 0;
     hideOverlay();
@@ -1682,7 +1868,9 @@
     if (activeShape) drawShape(ctx, activeShape);
   }
 
-  /* Strokes on a flat card, for the notes list when there is no frame to capture. */
+  /* Strokes on a flat card, for the notes list when there is no frame to capture. The card
+     is saved inside the note and seen by the other coaches, so its dark ground is fixed, as
+     the pen colours are: it does not follow the look this machine happens to be using. */
   function shapesThumb(list, w, h){
     var c = document.createElement('canvas');
     c.width = w; c.height = h;
@@ -1762,7 +1950,12 @@
       theme: theme,
       userName: userName,
       legacyAuthor: legacyAuthor,
-      authorId: authorId
+      authorId: authorId,
+      downloadDir: dlDir,
+      downloadAck: downloadAck,
+      quickCut: quickCut,
+      vaultView: vaultView,
+      clipDest: clipDest
     });
   }
 
@@ -1794,6 +1987,14 @@
       applySound();
       applyTheme(typeof p.theme === 'string' ? p.theme : '', false);
       userName = typeof p.userName === 'string' ? p.userName : '';
+      dlDir = typeof p.downloadDir === 'string' ? p.downloadDir : '';
+      downloadAck = !!p.downloadAck;
+      quickCut = !!p.quickCut;
+      vaultView = typeof p.vaultView === 'string' ? p.vaultView : '';
+      clipDest = typeof p.clipDest === 'string' && p.clipDest ? p.clipDest : 'dl:';
+      renderVaultSwitch();
+      renderRecent();
+      refreshDlFolders();
       legacyAuthor = typeof p.legacyAuthor === 'string' ? p.legacyAuthor : '';
       authorId = typeof p.authorId === 'string' && p.authorId ? p.authorId
                                                              : Math.random().toString(36).slice(2, 6);
@@ -1849,7 +2050,8 @@
 
   function persist(){
     if (!videoKey) return;
-    store.set(videoKey, notes);
+    var k = videoKey;
+    Promise.resolve(store.set(k, notes)).then(function(){ placeSession(k); });
     touchLibrary();
     refreshStatus();
   }
@@ -1913,11 +2115,11 @@
     var y = canvas.height - ih - Math.round(canvas.height * 0.03);
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = 12;
-    ctx.fillStyle = '#150f28';
+    ctx.fillStyle = themeColor('--field', '#191429');
     ctx.fillRect(x - 3, y - 3, iw + 6, ih + 6);
     ctx.restore();
     ctx.drawImage(img, x, y, iw, ih);
-    ctx.strokeStyle = '#ff4d9d';
+    ctx.strokeStyle = themeColor('--accent', '#e8689f');
     ctx.lineWidth = 2;
     ctx.strokeRect(x - 2, y - 2, iw + 4, ih + 4);
   }
@@ -2263,10 +2465,79 @@
 
   function segmentOn(){ return $('segment-toggle').checked; }
 
+  /* The folder picked in the New session window, for the session it opens. Only ever
+     applied to a session that is new and has no notes yet - an existing one is never
+     moved from here. The directory is moved once it exists, which is at the first note. */
+  var pendingFolder = null, notesLoadedFor = null;
+  function folderLabel(f){ return String(f).split('/').join(' / '); }
+  function renderSegmentFolders(keep){
+    var sel = $('segment-folder');
+    if (!sel) return;
+    $('segment-folder-row').classList.toggle('hidden', !DESKTOP.folders);
+    if (keep === undefined) keep = sel.value;
+    var list = foldersFor(defaultVault());
+    sel.innerHTML = '';
+    function add(value, label){
+      var o = document.createElement('option');
+      o.value = value; o.textContent = label;
+      sel.appendChild(o);
+    }
+    add('', 'None (top of the vault)');
+    list.forEach(function(f){ add(f, folderLabel(f)); });
+    if (DESKTOP.folderCreate) add(NEW_FOLDER_OPTION, 'New folder…');
+    sel.value = list.indexOf(keep) >= 0 ? keep : '';
+  }
+  /* what folderCreate made of a typed name: it cleans each part, so look it up again */
+  function findFolder(list, typed){
+    var want = String(typed || '').split('/').map(function(x){ return x.trim().toLowerCase(); })
+      .filter(Boolean).join('/');
+    for (var i = 0; i < list.length; i++) if (list[i].toLowerCase() === want) return list[i];
+    return '';
+  }
+  function cleanRel(text){
+    return String(text || '').split(/[\\/]/).map(function(x){
+      return x.replace(/[<>:"|?*\u0000-\u001f]/g, '').trim().replace(/[. ]+$/, '');
+    }).filter(function(x){ return x && x !== '.' && x !== '..'; }).join('/');
+  }
+  $('segment-folder').addEventListener('change', function(){
+    var sel = this;
+    if (sel.value !== NEW_FOLDER_OPTION) return;
+    var vid = defaultVault();
+    renderSegmentFolders('');
+    askText({ title: 'New folder', label: 'Folder name',
+              hint: 'Made in ' + (vaultName(vid) || 'the vault') + '. Use / to nest.',
+              suggestions: foldersFor(vid) }).then(function(r){
+      var name = r && cleanRel(r.text);
+      if (!name) return;
+      return Promise.resolve(DESKTOP.folderCreate(vid, name)).then(loadFolders).then(function(){
+        renderSegmentFolders(findFolder(foldersFor(vid), name));
+        renderRecent();
+      });
+    });
+  });
+  function takeFolderChoice(){
+    var sel = $('segment-folder');
+    var f = sel && !$('segment-folder-row').classList.contains('hidden') ? sel.value : '';
+    pendingFolder = f && f !== NEW_FOLDER_OPTION ? { vault: defaultVault(), folder: f } : null;
+  }
+  function placeSession(key){
+    var e = entryFor(key);
+    if (!e || typeof e.placeIn !== 'string' || !DESKTOP.moveSession) return;
+    Promise.resolve(DESKTOP.moveSession(key, e.placeIn)).then(function(ok){
+      if (!ok) return;                    /* not on disk yet: tried again at the next save */
+      delete e.placeIn;
+      saveLibrary();
+      return loadFolders().then(renderRecent);
+    });
+  }
+
   function openNewSession(){
     $('segment-error').textContent = '';
     newSessionVault = '';
+    pendingFolder = null;
     renderVaultPicker();
+    renderSegmentFolders();
+    loadFolders().then(function(){ renderSegmentFolders(); });   /* folders made in Explorer too */
     newSessionModal.classList.add('open');
     setTimeout(function(){ $('segment-url').focus(); }, 30);
   }
@@ -2284,8 +2555,9 @@
   }
 
   $('new-session-btn').addEventListener('click', openNewSession);
-  $('segment-cancel').addEventListener('click', closeNewSession);
-  wireModal(newSessionModal, closeNewSession);
+  $('segment-cancel').addEventListener('click', cancelNewSession);
+  function cancelNewSession(){ pendingFolder = null; closeNewSession(); }
+  wireModal(newSessionModal, cancelNewSession);
 
   /* the times only exist when you say you want part of the video */
   $('segment-toggle').addEventListener('change', function(){
@@ -2295,6 +2567,7 @@
   });
 
   $('segment-file-btn').addEventListener('click', function(){
+    takeFolderChoice();
     closeNewSession();
     chooseVideo(null);
   });
@@ -2316,6 +2589,7 @@
   $('settings-btn').addEventListener('click', function(){
     settingsModal.classList.add('open');
     loadVaults();
+    refreshTools();
   });
   $('settings-close').addEventListener('click', closeSettings);
   wireModal(settingsModal, closeSettings);
@@ -2328,6 +2602,7 @@
       return;
     }
 
+    takeFolderChoice();
     /* the whole video: nothing more to read */
     if (!segmentOn()){
       closeNewSession();
@@ -2395,13 +2670,14 @@
       vaults = Array.isArray(list) ? list : [];
       renderVaultList();
       renderVaultPicker();
+      renderVaultSwitch();
       showVaultFooter();
     });
   }
 
   /* adding or forgetting a vault changes which sessions exist, so the library follows */
   function refreshVaults(){
-    return loadVaults().then(function(){ return loadLibrary(); });
+    return loadVaults().then(function(){ return loadLibrary(); }).then(loadFolders);
   }
 
   /* everything the sessions panel shows, re-read from disk: vault availability, the
@@ -2535,6 +2811,47 @@
     });
   }
 
+  function renderVaultSwitch(){
+    var wrap = $('vault-switch-wrap'), sel = $('vault-switch');
+    if (!wrap || !sel) return;
+    wrap.classList.toggle('hidden', !DESKTOP.vaults || !vaults.length);
+    sel.innerHTML = '';
+    function add(value, label, off){
+      var o = document.createElement('option');
+      o.value = value; o.textContent = label; o.disabled = !!off;
+      sel.appendChild(o);
+    }
+    if (vaults.length > 1) add('*', 'All vaults');
+    vaults.forEach(function(v){ add(v.id, v.name + (v.available ? '' : ' (not found)'), !v.available); });
+    if (DESKTOP.vaultAdd) add('+', 'Add a vault…');
+    sel.value = viewing() || (vaults.length > 1 ? '*' : defaultVault());
+  }
+  $('vault-switch').addEventListener('change', function(){
+    var pick = this.value;
+    if (pick === '+'){
+      renderVaultSwitch();
+      $('vault-add').click();
+      return;
+    }
+    vaultView = pick === '*' ? '' : pick;
+    savePrefs();
+    var v = vaultView ? vaultById(vaultView) : null;
+    if (v && v.writable === false){
+      setNotice('“' + v.name + '” is read-only for you, so new sessions still go into “' +
+                vaultName(defaultVault()) + '”.', 12000);
+      v = null;
+    }
+    var then = (v && !v.isDefault && DESKTOP.vaultDefault)
+      ? Promise.resolve(DESKTOP.vaultDefault(v.id)).then(function(){ newSessionVault = ''; return refreshVaults(); })
+      : Promise.resolve();
+    then.then(function(){
+      renderVaultSwitch();
+      renderRecent();
+      if (!editorHome.classList.contains('hidden')) renderEditorList();
+      renderClipDest();
+    });
+  });
+
   function renderVaultPicker(){
     var row = $('segment-vault-row'), sel = $('segment-vault');
     if (!row || !sel) return;
@@ -2565,6 +2882,7 @@
     });
     $('segment-vault').addEventListener('change', function(){
       newSessionVault = this.value;
+      renderSegmentFolders('');
     });
   }
 
@@ -2673,6 +2991,38 @@
     var d = player ? player.getDuration() : 0;
     if (!d || !isFinite(d)) return;
 
+    /* the clips of this video, as thin bars under the note marks; and the one being
+       marked out right now, dashed, until it is added */
+    if (clipsAvailable()){
+      var bar = function(a, b, title, cls){
+        var r = document.createElement('div');
+        r.className = 'mark-range' + (cls ? ' ' + cls : '');
+        /* a fraction of the strip; a very short clip is still wide enough to see and click
+           (a fifth of one per cent), and never runs past the end */
+        var least = 0.002;
+        var from = Math.min(Math.max(0, a / d), 1 - least);
+        var to = Math.min(1, b / d);
+        r.style.left = (from * 100) + '%';
+        r.style.width = (Math.max(least, to - from) * 100) + '%';
+        r.title = title;
+        markStrip.appendChild(r);
+        return r;
+      };
+      if (clipIn !== null && clipOut !== null && clipOut > clipIn){
+        bar(clipIn, clipOut, 'The clip being marked: ' + fmt(clipIn) + ' – ' + fmt(clipOut), 'pending');
+      }
+      clips.forEach(function(c){
+        var r = bar(c.start, c.end, c.name + ' · ' + fmt(c.start) + ' – ' + fmt(c.end),
+                    c.id === currentClipId ? 'current' : '');
+        r.addEventListener('click', function(){
+          showTab('clips');
+          setCurrentClip(c.id);
+          jumpTo(c.start);
+          var row = document.querySelector('.clip-row[data-id="' + c.id + '"]');
+          if (row) row.scrollIntoView({ block: 'nearest' });
+        });
+      });
+    }
     [clipIn, clipOut].forEach(function(t, i){
       if (t === null || t === undefined) return;
       var e = document.createElement('div');
@@ -3011,11 +3361,27 @@
 
   function updateClipUi(){
     var box = $('clip-control');
-    /* only offered on a full YouTube video: a clip of a clip is confusing, and a
-       local file cannot be shared because the recipient has no copy of it */
-    var can = !!player && source && source.kind === 'youtube' && !isClip();
+    /* The Clips tab is where every clip and editing tool lives. On a full YouTube video
+       the marks make a clip *session* (a clip of a clip is confusing, so a segment offers
+       neither), and the tab offers to download the video, which is what makes cutting and
+       editing possible. On a video file the marks add a clip to the list below it, which
+       can be edited and saved as a file of its own. */
+    var yt = !!player && !!source && source.kind === 'youtube' && !isClip();
+    var file = clipsAvailable();
+    var can = yt || file;
     box.classList.toggle('hidden', !can);
     $('share-clip-btn').classList.toggle('hidden', !isClip());
+    $('tab-clips').classList.toggle('hidden', !can);
+    if (!can && clipTab === 'clips') showTab('notes');
+    /* in the editor the clips are the whole panel, as soon as the video can be cut */
+    if (editing && file && clipTab !== 'clips') showTab('clips');
+    $('session-tab').classList.toggle('hidden', !player);   /* the player only now exists */
+    $('clips-yt').classList.toggle('hidden', !yt);
+    $('clips-bar').classList.toggle('hidden', !file);
+    $('clips-list').classList.toggle('hidden', !file);
+    $('clip-make-btn').classList.toggle('hidden', !yt);
+    $('clip-add-btn').classList.toggle('hidden', !file);
+    paintClipsHint();
     if (!can) return;
 
     var label = $('clip-range'), ready = clipIn !== null && clipOut !== null && clipOut > clipIn;
@@ -3024,20 +3390,30 @@
                              (clipOut === null ? '?' : fmt(clipOut));
     label.classList.toggle('partial', !ready);
     $('clip-make-btn').disabled = !ready;
+    $('clip-add-btn').disabled = !ready || !sessionWritable;
+    $('clip-add-btn').title = sessionWritable ? 'Add a clip from these marks (C)' : READONLY_TITLE;
     renderMarks();
   }
+
+  /* I, O and C work from the Notes tab too; the readout is in the Clips tab, so say what
+     happened where the person is looking */
+  function markingNotice(text){ if (clipTab !== 'clips') setNotice(text, 7000); }
 
   $('clip-in-btn').addEventListener('click', function(){
     if (!player) return;
     clipIn = player.getTime();
     if (clipOut !== null && clipOut <= clipIn) clipOut = null;
     updateClipUi();
+    markingNotice('Clip starts at ' + fmt(clipIn) +
+                  (clipOut !== null ? ' and ends at ' + fmt(clipOut) + ' — press C to add it' : ' — press O where it ends'));
   });
   $('clip-out-btn').addEventListener('click', function(){
     if (!player) return;
     clipOut = player.getTime();
     if (clipIn !== null && clipIn >= clipOut) clipIn = null;
     updateClipUi();
+    markingNotice('Clip ends at ' + fmt(clipOut) +
+                  (clipIn !== null ? ' — press C to add it' : ' — press I where it starts'));
   });
   $('clip-reset-btn').addEventListener('click', function(){
     clipIn = clipOut = null;
@@ -3050,6 +3426,1244 @@
     clipIn = clipOut = null;
     loadYouTubeClip(source.videoId, start, end, name);
     setNotice('Clip created — ' + fmt(end - start) + ' long. Its notes are kept separately.', 10000);
+  });
+  $('clip-add-btn').addEventListener('click', addClipFromMarks);
+
+  /* ---------- clips cut from a video file ---------- */
+  /* A clip here is a named stretch of a video that is on this computer - "Amy, 12:03 to
+     12:41" - which can be saved as a file of its own to send to that person. (The clip
+     made from a YouTube video, above, is a different thing: a whole session bounded to
+     one segment, with notes of its own.)
+
+     A session's clips are a small shared record set, one file per coach and merged by id
+     (FolderStore._writeRecords). The contract that keeps it safe in a shared vault is
+     that a save sends only what changed - the clips added or edited since the last save,
+     and the ids deleted - never the list this window happens to be holding. Where a
+     clip was last saved to is not part of that: it is a fact about this computer, and
+     lives on this computer's library entry. */
+  var clips = [];                  /* this session's clips, in order of start */
+  var dirtyClips = {};             /* id -> true: added or edited since the last save */
+  var removedClips = [];           /* ids deleted since the last save */
+  var clipTab = 'notes', currentClipId = null;
+  var clipJobs = {};               /* id -> { percent } while exporting, { error } after a failure */
+  var exportingId = null, exportingAll = false;
+  var quickCut = false;
+  var dlDir = '';                  /* where downloads and clips go; empty means the app's default */
+  var editingId = null;            /* the clip whose editor is open (one at a time) */
+  var cropMode = false;            /* the crop box is on the picture, to be moved and resized */
+  var cropShape = 'free';          /* the shape the box is held to: an id from ClipEdit.ASPECTS */
+  var cropDrag = null;             /* a box being dragged: { handle, box, from, ratio, now } */
+  var ed = null;                   /* the open editor's pieces: { id, stage, canvas, ctx } */
+  var edPaintTimer = 0, edPaintFrame = 0;
+
+  /* only a video file on this computer can be cut and edited: a YouTube player cannot, and
+     a session of several videos has no single file to cut (that is for later) */
+  function clipsAvailable(){ return !!(player && source && source.kind === 'file' && source.filePath); }
+
+  /* The tab itself is there for that, and for a whole YouTube video, where it offers the
+     download that makes cutting possible. Not for a clip of one. */
+  function clipsTabAvailable(){
+    return clipsAvailable() || !!(player && source && source.kind === 'youtube' && !isClip());
+  }
+
+  function clipsKey(){ return videoKey ? siblingKey(videoKey, 'vnotes:clips:') : null; }
+  function sortClips(){
+    clips.sort(function(a, b){ return (a.start - b.start) || (a.id < b.id ? -1 : 1); });
+  }
+  function resetClips(){
+    clips = []; dirtyClips = {}; removedClips = []; clipJobs = {};
+    currentClipId = null; exportingAll = false;
+    closeEditor();
+    showTab('notes');
+    renderClips();
+  }
+
+  function loadClips(){
+    var key = clipsKey();
+    if (!key) return Promise.resolve();
+    return store.get(key).then(function(v){
+      if (key !== clipsKey()) return;                    /* another session opened meanwhile */
+      clips = (v && Array.isArray(v.clips)) ? v.clips : [];
+      /* an edit written by another version, or half-written, is made safe here and only in
+         memory: nothing is marked changed, so nothing is rewritten because of it */
+      clips.forEach(function(c){
+        var e = ClipEdit.normaliseEdit(c && c.edit);
+        if (e) c.edit = e; else if (c) delete c.edit;
+      });
+      sortClips();
+      renderClips();
+      renderMarks();
+    });
+  }
+
+  /* the fields a clip has, and nothing a window added to it for its own use. `edit` is
+     there only when something has been done, so a clip nobody has edited is stored exactly
+     as it was before editing existed, and an older version reads it unchanged. */
+  function plainClip(c){
+    var out = { id: c.id, name: c.name, start: c.start, end: c.end, created: c.created || 0 };
+    var e = ClipEdit.normaliseEdit(c.edit);
+    if (e) out.edit = e;
+    return out;
+  }
+
+  /* Sends the changes. The pending sets are emptied before the write starts, so a second
+     change made while it is in flight is kept for the next one; if the write fails they
+     are put back. */
+  function saveClips(){
+    var key = clipsKey();
+    if (!key || !sessionWritable) return Promise.resolve(false);
+    var upserts = clips.filter(function(c){ return dirtyClips[c.id]; });
+    var gone = removedClips.slice();
+    if (!upserts.length && !gone.length) return Promise.resolve(true);
+    upserts.forEach(function(c){ delete dirtyClips[c.id]; });
+    removedClips = [];
+    return store.set(key, { clips: upserts.map(plainClip), removed: { clips: gone } }).then(function(ok){
+      if (ok !== false && ok !== undefined) return true;
+      if (key === clipsKey()){
+        upserts.forEach(function(c){ dirtyClips[c.id] = true; });
+        removedClips = gone.concat(removedClips);
+      }
+      setNotice('The clips could not be saved just now.');
+      return false;
+    });
+  }
+
+  function round3(t){ return Math.round(t * 1000) / 1000; }
+  function defaultClipName(start, end){ return 'Clip ' + fmt(start) + '–' + fmt(end); }
+  function clipById(id){
+    for (var i = 0; i < clips.length; i++) if (clips[i].id === id) return clips[i];
+    return null;
+  }
+
+  function addClipFromMarks(){
+    if (!clipsAvailable()) return;
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return; }
+    if (clipIn === null || clipOut === null || clipOut <= clipIn){
+      setNotice('Set where the clip starts and ends first (I and O).');
+      return;
+    }
+    var c = {
+      id: uid(), name: defaultClipName(clipIn, clipOut),
+      start: round3(clipIn), end: round3(clipOut), created: Date.now()
+    };
+    clips.push(c);
+    sortClips();
+    dirtyClips[c.id] = true;
+    clipIn = clipOut = null;
+    saveClips();
+    updateClipUi();
+    showTab('clips');
+    renderClips();
+    /* the name is what the person came to type: put the cursor in it, selected */
+    var input = document.querySelector('.clip-row[data-id="' + c.id + '"] .clip-name');
+    if (input){ input.focus(); input.select(); input.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /* What a saved file was made from, besides the stretch it covers: what was done to the
+     clip, and how the session was turned at the time. A file made from something else is
+     not this clip's any more. */
+  function clipSig(c){
+    var k = ClipEdit.editKey(c.edit);
+    return k + (rotation ? (k ? ' ' : '') + 'r' + rotation : '');
+  }
+
+  /* where a clip's file was last saved, if it is still the same stretch of video, edited
+     the same way */
+  function clipFileOf(c){
+    var e = videoKey ? entryFor(videoKey) : null;
+    var f = e && e.clipFiles && e.clipFiles[c.id];
+    return (f && f.path && f.start === c.start && f.end === c.end && (f.sig || '') === clipSig(c)) ? f : null;
+  }
+  function clipEverExported(c){
+    var e = videoKey ? entryFor(videoKey) : null;
+    return !!(e && e.clipFiles && e.clipFiles[c.id]);
+  }
+  /* `made` is what the file was cut from when the export began: the clip may have been
+     changed while it ran, and the file is then not the clip's */
+  function rememberClipFile(key, c, path, made){
+    var e = entryFor(key);
+    if (!e) return;
+    if (!e.clipFiles) e.clipFiles = {};
+    e.clipFiles[c.id] = { path: path, start: made.start, end: made.end, sig: made.sig };
+    saveLibrary();
+  }
+
+  function showTab(name){
+    if (name === 'clips' && !clipsTabAvailable()) name = 'notes';
+    clipTab = name;
+    var clipsOn = name === 'clips';
+    $('tab-notes').classList.toggle('selected', !clipsOn);
+    $('tab-notes').setAttribute('aria-selected', clipsOn ? 'false' : 'true');
+    $('tab-clips').classList.toggle('selected', clipsOn);
+    $('tab-clips').setAttribute('aria-selected', clipsOn ? 'true' : 'false');
+    $('pane-notes').classList.toggle('hidden', clipsOn);
+    $('pane-clips').classList.toggle('hidden', !clipsOn);
+    if (clipsOn) refreshDlFolders();     /* folders may have been made since */
+    /* these two are about the notes, and sitting over the clips they read as being about those */
+    $('export-btn').classList.toggle('hidden', clipsOn);
+    if (clipsOn) $('share-clip-btn').classList.add('hidden');
+    else $('share-clip-btn').classList.toggle('hidden', !isClip());
+  }
+  $('tab-notes').addEventListener('click', function(){ showTab('notes'); });
+  $('tab-clips').addEventListener('click', function(){ showTab('clips'); });
+
+  function playClip(c){
+    if (!player) return;
+    player.pause();
+    player.setTime(c.start);
+    seek.value = c.start;
+    updateTime();
+    overlayKey = null;
+    syncOverlay(c.start, true);
+    playTarget = c.end;                 /* the same stop the "play to next note" uses */
+    player.play();
+    setCurrentClip(c.id);
+  }
+
+  /* the clip the playhead is inside, marked in the list and on the strip */
+  function setCurrentClip(id){
+    if (id === currentClipId) return;
+    currentClipId = id;
+    var rows = $('clips-list').children;
+    for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('current', rows[i].dataset.id === id);
+    renderMarks();
+  }
+  function markClipAt(t){
+    if (!clips.length){ if (currentClipId !== null) setCurrentClip(null); return; }
+    var hit = null;
+    for (var i = 0; i < clips.length; i++){
+      if (clips[i].start <= t + 0.05 && t < clips[i].end - 0.02){ hit = clips[i].id; break; }
+    }
+    setCurrentClip(hit);
+  }
+
+  function trimClip(c, which){
+    if (!player || !sessionWritable) return;
+    var t = round3(player.getTime());
+    if (which === 'start'){
+      if (t >= c.end - 0.1){ setNotice('The start has to come before the end.'); return; }
+      c.start = t;
+    } else {
+      if (t <= c.start + 0.1){ setNotice('The end has to come after the start.'); return; }
+      c.end = t;
+    }
+    sortClips();
+    dirtyClips[c.id] = true;
+    saveClips();
+    renderClips();
+    renderMarks();
+  }
+
+  function removeClip(c){
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return; }
+    var exported = clipEverExported(c);
+    if (!confirm('Remove the clip “' + c.name + '”?' +
+                 (exported ? '\n\nThe file you saved from it is not deleted.' : ''))) return;
+    clips = clips.filter(function(x){ return x.id !== c.id; });
+    delete dirtyClips[c.id];
+    removedClips.push(c.id);
+    delete clipJobs[c.id];
+    if (currentClipId === c.id) currentClipId = null;
+    if (editingId === c.id) closeEditor();
+    saveClips();
+    renderClips();
+    renderMarks();
+  }
+
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  var PLAY_ICON = 'M4 2.5v11l9-5.5z';
+  function svgIcon(d){
+    var s = document.createElementNS(SVG_NS, 'svg');
+    s.setAttribute('viewBox', '0 0 16 16');
+    s.setAttribute('aria-hidden', 'true');
+    var p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    s.appendChild(p);
+    return s;
+  }
+
+  /* what the tab says under the list, which differs for a video file and a YouTube video */
+  function paintClipsHint(){
+    var hint = $('clips-hint');
+    if (!hint) return;
+    /* the editor has its own hints, and the room is better spent on the editor */
+    hint.classList.toggle('hidden', !!editingId);
+    if (source && source.kind === 'youtube' && !isClip()){
+      hint.textContent = 'Mark where a part starts and ends with I and O, and Make clip opens just that ' +
+        'part as a session of its own, with notes of its own. To save clips as video files — and to ' +
+        'crop, mirror, flip, turn or slow them down — download the video first.';
+      return;
+    }
+    hint.textContent = clips.length
+      ? (sessionWritable ? 'Name each clip for the person it is for, press Edit to crop, mirror, flip, ' +
+         'turn or slow it down, then export it. ' : '') +
+        'Clips are saved as ordinary video files that play on any phone. A quick cut copies the ' +
+        'picture as it is, so a clip with edits is always saved the full way.'
+      : 'Mark where a clip starts and ends with I and O while you watch, then press C to add it. ' +
+        'Give it the name of the person it is for, edit it if it needs it, and export it to send ' +
+        'them just that part.';
+  }
+
+  function renderClips(){
+    var list = $('clips-list');
+    if (!list) return;
+    var focused = document.activeElement && document.activeElement.classList &&
+                  document.activeElement.classList.contains('clip-name')
+                    ? document.activeElement.closest('.clip-row').dataset.id : null;
+    var typed = focused ? document.activeElement.value : null;
+    /* a button that was just pressed (Edit, or one in the editor): the list is rebuilt
+       around it, so the one that was pressed is found again by its row and name */
+    var act = document.activeElement, focusTool = null;
+    if (act && act.dataset && act.dataset.tool && act.closest && act.closest('.clip-row')){
+      focusTool = '.clip-row[data-id="' + act.closest('.clip-row').dataset.id + '"] [data-tool="' + act.dataset.tool + '"]';
+    }
+    list.innerHTML = '';
+    ed = null;                 /* the open editor's pieces are about to be made again */
+
+    $('clips-heading').textContent = clips.length ? 'Clips (' + clips.length + ')' : 'Clips';
+    var pending = clips.filter(function(c){ return !clipFileOf(c); }).length;
+    var busy = !!exportingId;
+    $('clips-all-btn').textContent = busy && exportingAll ? 'Stop' : 'Export all' + (pending ? ' (' + pending + ')' : '');
+    $('clips-all-btn').disabled = !clips.length || (!busy && !pending) || (busy && !exportingAll);
+    $('clips-quick').checked = quickCut;
+    paintClipsHint();
+
+    clips.forEach(function(c){
+      var row = el('div', 'clip-row' + (c.id === currentClipId ? ' current' : ''));
+      row.dataset.id = c.id;
+
+      var top = el('div', 'clip-top');
+      var play = el('button', 'clip-play');
+      play.type = 'button';
+      play.title = 'Play this clip';
+      play.appendChild(svgIcon(PLAY_ICON));
+      play.addEventListener('click', function(){ playClip(c); });
+
+      var name = el('input', 'clip-name');
+      name.type = 'text';
+      name.maxLength = 100;
+      name.value = (focused === c.id && typed !== null) ? typed : c.name;
+      name.setAttribute('aria-label', 'Clip name');
+      name.placeholder = defaultClipName(c.start, c.end);
+      name.disabled = !sessionWritable;
+      if (!sessionWritable) name.title = READONLY_TITLE;
+      name.addEventListener('change', function(){
+        var v = name.value.trim() || defaultClipName(c.start, c.end);
+        name.value = v;
+        if (v === c.name) return;
+        c.name = v;
+        dirtyClips[c.id] = true;
+        saveClips();
+        renderMarks();
+      });
+      name.addEventListener('keydown', function(e){
+        if (e.key === 'Enter'){ e.preventDefault(); name.blur(); }
+        if (e.key === 'Escape'){ e.stopPropagation(); name.value = c.name; name.blur(); }
+      });
+
+      var editOpen = editingId === c.id;
+      var editBtn = el('button', 'clip-edit-btn' + (editOpen ? ' selected' : ''), editOpen ? 'Done' : 'Edit');
+      editBtn.type = 'button';
+      editBtn.dataset.tool = 'open';
+      editBtn.title = editOpen ? 'Close the editor'
+                    : sessionWritable ? 'Crop, mirror, flip, turn or slow down this clip' : READONLY_TITLE;
+      editBtn.disabled = !sessionWritable && !editOpen;
+      editBtn.setAttribute('aria-expanded', editOpen ? 'true' : 'false');
+      editBtn.addEventListener('click', function(){ toggleEditor(c); });
+
+      var del = el('button', 'clip-del', '✕');
+      del.type = 'button';
+      del.title = sessionWritable ? 'Remove this clip' : READONLY_TITLE;
+      del.disabled = !sessionWritable;
+      del.addEventListener('click', function(){ removeClip(c); });
+      top.appendChild(play); top.appendChild(name); top.appendChild(editBtn); top.appendChild(del);
+      row.appendChild(top);
+
+      var bottom = el('div', 'clip-bottom');
+      bottom.appendChild(el('span', 'clip-range-text mono',
+        fmt(c.start) + ' – ' + fmt(c.end) + ' · ' + Math.max(1, Math.round(c.end - c.start)) + 's'));
+      [['start', 'In', 'Make the clip start at the current moment'],
+       ['end', 'Out', 'Make the clip end at the current moment']].forEach(function(t){
+        var b = el('button', 'clip-trim', t[1]);
+        b.type = 'button';
+        b.title = sessionWritable ? t[2] : READONLY_TITLE;
+        b.disabled = !sessionWritable;
+        b.addEventListener('click', function(){ trimClip(c, t[0]); });
+        bottom.appendChild(b);
+      });
+
+      var state = el('span', 'clip-state');
+      var job = clipJobs[c.id], file = clipFileOf(c);
+      if (job && typeof job.percent === 'number'){
+        state.appendChild(el('span', '', Math.round(job.percent) + '%'));
+        var stop = el('button', '', 'Cancel');
+        stop.type = 'button';
+        stop.addEventListener('click', function(){ exportingAll = false; DESKTOP.cancelClip(); });
+        state.appendChild(stop);
+      } else {
+        if (job && job.error) state.appendChild(el('span', 'error', job.error));
+        else if (file) state.appendChild(el('span', 'done', 'Saved ✓'));
+        else if (clipEverExported(c)) state.appendChild(el('span', '', 'Changed since saved'));
+        if (file){
+          var show = el('button', '', 'Show');
+          show.type = 'button';
+          show.title = 'Show the file in its folder';
+          show.addEventListener('click', function(){ DESKTOP.showInFolder(file.path); });
+          state.appendChild(show);
+        }
+        var go = el('button', file ? '' : 'primary', file ? 'Again' : (job && job.error ? 'Try again' : 'Export'));
+        go.type = 'button';
+        go.title = file ? 'Save this clip again' : 'Save this clip as a video file';
+        go.disabled = busy;
+        go.addEventListener('click', function(){ exportClipNow(c); });
+        state.appendChild(go);
+      }
+      bottom.appendChild(state);
+      row.appendChild(bottom);
+
+      if (job && typeof job.percent === 'number'){
+        var bar = el('div', 'clip-bar');
+        var fill = document.createElement('i');
+        fill.style.width = job.percent + '%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+      }
+
+      /* what has been done to it, at a glance; while the editor is open it says so itself */
+      var said = ClipEdit.summaryOf(c.edit);
+      if (said.length && !editOpen){
+        var tags = el('div', 'clip-edits');
+        said.forEach(function(s){ tags.appendChild(el('span', 'tag', s)); });
+        row.appendChild(tags);
+      }
+      if (editOpen) row.appendChild(buildEditor(c));
+      list.appendChild(row);
+    });
+    if (editingId && !ed) closeEditor();     /* its clip is gone, removed from another machine */
+
+    /* a rebuild must not take the cursor out of a name being typed, or off the button
+       that was just pressed */
+    if (focused){
+      var again = list.querySelector('.clip-row[data-id="' + focused + '"] .clip-name');
+      if (again) again.focus();
+    } else if (focusTool){
+      var pressed = list.querySelector(focusTool);
+      if (pressed && !pressed.disabled) pressed.focus();
+    }
+    queueEditorPaint();
+  }
+
+  /* Progress arrives many times a second; the bar and the number are updated in place
+     rather than rebuilding the list, which would also reset anything being typed. */
+  function paintClipProgress(id){
+    var job = clipJobs[id];
+    var row = document.querySelector('.clip-row[data-id="' + id + '"]');
+    if (!job || !row || typeof job.percent !== 'number') return;
+    var fill = row.querySelector('.clip-bar i');
+    if (fill) fill.style.width = job.percent + '%';
+    var num = row.querySelector('.clip-state span');
+    if (num) num.textContent = Math.round(job.percent) + '%';
+  }
+  if (DESKTOP.onClipProgress){
+    DESKTOP.onClipProgress(function(p){
+      if (p && p.phase === 'exporting' && clipJobs[p.id]){
+        clipJobs[p.id].percent = p.percent;
+        paintClipProgress(p.id);
+      }
+    });
+  }
+
+  /* Where exported clips go. 'dl:' is the downloads folder's Clips/<session> (the old
+     behaviour), 'dlf:<a/b>' a folder in the downloads folder, 'v:<vault>|<a/b>' a folder
+     in a vault - the last two take the clip straight in, with no subfolder added. */
+  var clipDest = 'dl:', dlRoot = '', dlFolders = [];
+  function joinPath(root, rel){
+    return rel ? String(root).replace(/[\\/]+$/, '') + '\\' + rel.split('/').join('\\') : root;
+  }
+  function clipTarget(){
+    if (clipDest.indexOf('dlf:') === 0) return { dir: dlDir || undefined, sub: clipDest.slice(4), flat: true };
+    if (clipDest.indexOf('v:') === 0){
+      var bar = clipDest.indexOf('|');
+      var v = vaultById(clipDest.slice(2, bar));
+      if (v && v.available && v.path) return { dir: joinPath(v.path, clipDest.slice(bar + 1)), flat: true };
+      return { error: 'The vault “' + ((v && v.name) || 'chosen') + '” is not available. ' +
+                      'Connect it, or pick another place under Save clips to.' };
+    }
+    return { dir: dlDir || undefined, flat: false };
+  }
+  function refreshDlFolders(){
+    if (!DESKTOP.downloadFolders) return Promise.resolve();
+    return Promise.resolve(DESKTOP.downloadFolders(dlDir || undefined)).then(function(r){
+      dlRoot = (r && r.root) || '';
+      dlFolders = (r && r.folders) || [];
+      renderClipDest();
+    });
+  }
+  function renderClipDest(){
+    var sel = $('clip-dest');
+    if (!sel) return;
+    sel.innerHTML = '';
+    var values = [];
+    function group(label){
+      var g = document.createElement('optgroup');
+      g.label = label;
+      sel.appendChild(g);
+      return g;
+    }
+    function opt(g, value, label){
+      var o = document.createElement('option');
+      o.value = value; o.textContent = label;
+      g.appendChild(o);
+      values.push(value);
+    }
+    var dl = group('Downloads folder');
+    opt(dl, 'dl:', 'Clips / ' + ((source && (displayName() || source.label)) || 'the session name'));
+    dlFolders.forEach(function(f){ opt(dl, 'dlf:' + f, folderLabel(f)); });
+    if (clipDest.indexOf('dlf:') === 0 && values.indexOf(clipDest) < 0) opt(dl, clipDest, folderLabel(clipDest.slice(4)));
+    opt(dl, 'dlf+', 'New folder…');
+
+    var v = vaultById(defaultVault());
+    if (v && v.available && v.path){
+      var vg = group('Vault: ' + v.name);
+      opt(vg, 'v:' + v.id + '|', 'Top of the vault');
+      foldersFor(v.id).forEach(function(f){ opt(vg, 'v:' + v.id + '|' + f, folderLabel(f)); });
+      if (DESKTOP.folderCreate) opt(vg, 'v+', 'New folder…');
+    }
+    if (values.indexOf(clipDest) < 0 && clipDest.indexOf('v:') === 0){
+      var bar = clipDest.indexOf('|'), other = vaultById(clipDest.slice(2, bar));
+      if (other){
+        /* kept even while it is offline, so the choice does not drift from day to day */
+        opt(group('Vault: ' + other.name + (other.available ? '' : ' (not available)')), clipDest,
+            folderLabel(clipDest.slice(bar + 1)) || 'Top of the vault');
+      }
+    }
+    if (values.indexOf(clipDest) < 0){ clipDest = 'dl:'; savePrefs(); }
+    sel.value = clipDest;
+  }
+  $('clip-dest').addEventListener('change', function(){
+    var pick = this.value;
+    if (pick !== 'dlf+' && pick !== 'v+'){ clipDest = pick; savePrefs(); return; }
+    this.value = clipDest;
+    var vid = defaultVault();
+    askText({ title: 'New folder for clips', label: 'Folder name',
+              hint: pick === 'v+' ? 'Made in the vault “' + (vaultName(vid) || 'Vault') + '”. Use / to nest.'
+                                  : 'Made in your downloads folder when the first clip is saved. Use / to nest.',
+              suggestions: pick === 'v+' ? foldersFor(vid) : dlFolders }).then(function(r){
+      var name = r && cleanRel(r.text);
+      if (!name) return;
+      if (pick === 'dlf+'){
+        clipDest = 'dlf:' + name;
+        savePrefs();
+        renderClipDest();
+        return;
+      }
+      return Promise.resolve(DESKTOP.folderCreate(vid, name)).then(loadFolders).then(function(){
+        clipDest = 'v:' + vid + '|' + (findFolder(foldersFor(vid), name) || name);
+        savePrefs();
+        renderClipDest();
+        renderRecent();
+      });
+    });
+  });
+
+  /* Cut one clip. Resolves true if a file was made, 'cancelled' if it was stopped. */
+  function exportClipNow(c){
+    if (exportingId) return Promise.resolve(false);
+    if (!clipsAvailable() || !source.filePath){
+      setNotice('That video has to be on this computer to cut a clip from it.');
+      return Promise.resolve(false);
+    }
+    var key = videoKey;
+    var made = { start: c.start, end: c.end, sig: clipSig(c) };
+    var target = clipTarget();
+    if (target.error){ setNotice(target.error, 12000); return Promise.resolve(false); }
+    exportingId = c.id;
+    clipJobs[c.id] = { percent: 0 };
+    renderClips();
+    return Promise.resolve(DESKTOP.exportClip({
+      id: c.id, src: source.filePath, start: c.start, end: c.end, name: c.name,
+      sessionName: displayName() || source.label, rotation: rotation, quick: quickCut,
+      edit: ClipEdit.normaliseEdit(c.edit) || undefined,
+      duration: player ? player.getDuration() : 0, srcBytes: source.fileSize || 0,
+      dir: target.dir, sub: target.sub || undefined, flat: target.flat || undefined
+    })).then(function(r){
+      exportingId = null;
+      var here = key === videoKey;
+      var outcome = false;
+      if (r && r.ok){
+        rememberClipFile(key, c, r.path, made);
+        if (here) delete clipJobs[c.id];
+        outcome = true;
+      } else if (r && r.error && r.error.code === 'cancelled'){
+        if (here) delete clipJobs[c.id];
+        outcome = 'cancelled';
+      } else if (here){
+        clipJobs[c.id] = { error: (r && r.error && r.error.message) || 'The clip could not be made.' };
+      }
+      if (here) renderClips();
+      return outcome;
+    }, function(){
+      exportingId = null;
+      if (key === videoKey){ clipJobs[c.id] = { error: 'The clip could not be made.' }; renderClips(); }
+      return false;
+    });
+  }
+
+  function exportAllClips(){
+    if (exportingId){ exportingAll = false; DESKTOP.cancelClip(); return; }
+    var todo = clips.filter(function(c){ return !clipFileOf(c); });
+    if (!todo.length) return;
+    var made = 0, key = videoKey;
+    exportingAll = true;
+    renderClips();
+    (function next(i){
+      if (!exportingAll || i >= todo.length || key !== videoKey){
+        exportingAll = false;
+        if (key === videoKey) renderClips();
+        if (made) setNotice('Saved ' + made + ' clip' + (made === 1 ? '' : 's') + '.', 9000);
+        return;
+      }
+      exportClipNow(todo[i]).then(function(r){
+        if (r === true) made++;
+        if (r === 'cancelled') exportingAll = false;
+        next(i + 1);
+      });
+    })(0);
+  }
+  $('clips-all-btn').addEventListener('click', exportAllClips);
+  $('clips-folder-btn').addEventListener('click', function(){
+    var t = clipTarget();
+    if (t.error){ setNotice(t.error, 12000); return; }
+    DESKTOP.openDownloadDir(t.dir, t.sub);
+  });
+  $('clips-quick').addEventListener('change', function(){
+    quickCut = this.checked;
+    savePrefs();
+  });
+
+  /* ---------- editing a clip ---------- */
+  /* The editor is a card inside the clip's row. It draws a preview from the video that is
+     already loaded - the picture as the saved file will have it: turned, mirrored, cropped -
+     so the player above, with its notes and drawings, is left exactly as it is. What is done
+     to a clip is stored on the clip alone (`edit`, see clipedit.js), and the saved file is
+     cut from the original video by ffmpeg from that same description (clipexport.js); a
+     test holds the preview and the file to the same picture.
+
+     Speed and sound are not part of the preview, which is a still frame or the notes player
+     going at its own pace: they are in the file. */
+
+  function toggleEditor(c){
+    if (editingId === c.id){ closeEditor(); renderClips(); return; }
+    editingId = c.id;
+    cropMode = false; cropShape = 'free'; cropDrag = null;
+    /* the picture to work on is this clip's: if the video is somewhere else, go to its start */
+    if (player){
+      var t = player.getTime();
+      if (t < c.start - 0.05 || t > c.end) jumpTo(c.start);
+    }
+    renderClips();
+    var card = document.querySelector('.clip-row[data-id="' + c.id + '"] .clip-editor');
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeEditor(){
+    editingId = null; cropMode = false; cropDrag = null; ed = null; cropShape = 'free';
+    if (edPaintTimer){ clearTimeout(edPaintTimer); edPaintTimer = 0; }
+    if (edPaintFrame){ cancelAnimationFrame(edPaintFrame); edPaintFrame = 0; }
+  }
+
+  /* Every tool ends here: the clip is changed, saved, and the row and card drawn again.
+     Returns whether anything changed. */
+  function changeEdit(c, next){
+    if (!sessionWritable){ setNotice(READONLY_TITLE); return false; }
+    next = ClipEdit.normaliseEdit(next);
+    if (ClipEdit.editKey(next) === ClipEdit.editKey(c.edit)) return false;
+    if (next) c.edit = next; else delete c.edit;
+    dirtyClips[c.id] = true;
+    saveClips();
+    renderClips();
+    return true;
+  }
+
+  /* the size of the picture as it stands, in the video's own pixels: after the session's turn
+     and the clip's own */
+  function frameOf(c){
+    return ClipEdit.orientedSize(video.videoWidth || 16, video.videoHeight || 9,
+                                 ClipEdit.totalTurn(rotation, c.edit));
+  }
+  function shapeRatio(){
+    for (var i = 0; i < ClipEdit.ASPECTS.length; i++){
+      if (ClipEdit.ASPECTS[i].id === cropShape) return ClipEdit.ASPECTS[i].ratio;
+    }
+    return null;
+  }
+
+  function turnOrMirror(c, what){
+    /* a quarter turn changes a box's shape, so a held shape (16:9) would be the wrong way round */
+    if (what === 'left' || what === 'right') cropShape = 'free';
+    changeEdit(c, ClipEdit.act(c.edit, what));
+  }
+  function toggleCrop(c){
+    cropMode = !cropMode;
+    cropDrag = null;
+    var e = ClipEdit.normaliseEdit(c.edit);
+    /* start with most of the picture, so there is a box to see and to pull in */
+    if (cropMode && !(e && e.crop) &&
+        changeEdit(c, ClipEdit.withCrop(c.edit, { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }))) return;
+    renderClips();
+  }
+  function chooseShape(c, id){
+    cropShape = id;
+    var ratio = shapeRatio();
+    var e = ClipEdit.normaliseEdit(c.edit), b = e && e.crop, f = frameOf(c);
+    if (ratio && changeEdit(c, ClipEdit.withCrop(c.edit,
+          ClipEdit.boxForRatio(ratio, f.w, f.h, b ? b.x + b.w / 2 : 0.5, b ? b.y + b.h / 2 : 0.5)))) return;
+    renderClips();
+  }
+  function clearCrop(c){
+    cropMode = false; cropDrag = null; cropShape = 'free';
+    if (!changeEdit(c, ClipEdit.withCrop(c.edit, null))) renderClips();
+  }
+  function resetEdits(c){
+    cropMode = false; cropDrag = null; cropShape = 'free';
+    if (!changeEdit(c, null)) renderClips();
+  }
+
+  function buildEditor(c){
+    var card = el('div', 'clip-editor');
+    var edit = ClipEdit.normaliseEdit(c.edit) || {};
+    var can = sessionWritable;
+
+    function tool(text, title, name, on){
+      var b = el('button', 'ed-btn', text);
+      b.type = 'button';
+      b.dataset.tool = name;
+      b.title = can ? title : READONLY_TITLE;
+      b.disabled = !can;
+      b.addEventListener('click', on);
+      return b;
+    }
+    function line(label){
+      var r = el('div', 'ed-row');
+      r.appendChild(el('span', 'ed-label', label));
+      card.appendChild(r);
+      return r;
+    }
+
+    var stage = el('div', 'ed-stage');
+    var canvas = document.createElement('canvas');
+    canvas.className = 'ed-canvas';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'How the clip will look when it is saved');
+    stage.appendChild(canvas);
+    card.appendChild(stage);
+    ed = { id: c.id, stage: stage, canvas: canvas, ctx: canvas.getContext('2d') };
+    wireCropPointer(c, canvas);
+
+    var picture = line('Picture');
+    [['left', '↺', 'Turn left', 'Turn the picture a quarter turn to the left'],
+     ['right', '↻', 'Turn right', 'Turn the picture a quarter turn to the right'],
+     ['mirror', '⇆', 'Mirror', 'Swap left and right, as in a mirror'],
+     ['flip', '⇅', 'Flip', 'Swap top and bottom']].forEach(function(t){
+      var b = tool(t[1] + ' ' + t[2], t[3], t[0], function(){ turnOrMirror(c, t[0]); });
+      b.setAttribute('aria-label', t[2]);
+      picture.appendChild(b);
+    });
+
+    var crop = line('Crop');
+    var cb = tool(cropMode ? 'Done cropping' : (edit.crop ? 'Adjust crop' : 'Crop'),
+                  'Choose the part of the picture to keep', 'crop', function(){ toggleCrop(c); });
+    cb.classList.toggle('selected', cropMode);
+    crop.appendChild(cb);
+    if (edit.crop) crop.appendChild(tool('Clear', 'Keep the whole picture', 'clearcrop', function(){ clearCrop(c); }));
+    if (cropMode){
+      var shapes = line('Shape');
+      ClipEdit.ASPECTS.forEach(function(a){
+        var b = tool(a.label, a.ratio ? 'Hold the box to ' + a.label : 'Any shape you like',
+                     'shape-' + a.id, function(){ chooseShape(c, a.id); });
+        b.classList.toggle('selected', cropShape === a.id);
+        b.setAttribute('aria-pressed', cropShape === a.id ? 'true' : 'false');
+        shapes.appendChild(b);
+      });
+      card.appendChild(el('p', 'ed-hint', 'Drag the box to move it, and a corner to resize it' +
+        (cropShape === 'free' ? ' (or an edge)' : '') + '.'));
+    }
+
+    var speed = line('Speed');
+    ClipEdit.SPEEDS.forEach(function(s){
+      var b = tool(ClipEdit.speedText(s), s < 1 ? 'Slow motion' : s > 1 ? 'Faster than filmed' : 'As filmed',
+                   'speed-' + s, function(){ changeEdit(c, ClipEdit.withSpeed(c.edit, s)); });
+      b.classList.toggle('selected', Math.abs((edit.speed || 1) - s) < 0.001);
+      b.setAttribute('aria-pressed', b.classList.contains('selected') ? 'true' : 'false');
+      speed.appendChild(b);
+    });
+
+    var sound = line('Sound');
+    var lab = el('label', 'seg-check');
+    var box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !!edit.mute;
+    box.disabled = !can;
+    box.dataset.tool = 'mute';
+    box.addEventListener('change', function(){ changeEdit(c, ClipEdit.withMute(c.edit, box.checked)); });
+    lab.appendChild(box);
+    lab.appendChild(el('span', '', 'Remove the sound'));
+    sound.appendChild(lab);
+
+    var said = ClipEdit.summaryOf(edit);
+    var foot = el('div', 'ed-foot');
+    foot.appendChild(el('span', 'ed-summary', said.length ? said.join(' · ')
+                                                          : 'Nothing changed — saved just as filmed.'));
+    var reset = tool('Reset', 'Undo everything done to this clip', 'reset', function(){ resetEdits(c); });
+    reset.disabled = !can || !said.length;
+    foot.appendChild(reset);
+    card.appendChild(foot);
+    if (edit.speed || edit.mute){
+      card.appendChild(el('p', 'ed-hint', 'Speed and sound are in the saved file, not in this preview.'));
+    }
+    return card;
+  }
+
+  /* what is under the pointer decides what dragging does; see ClipEdit.hitTest */
+  function wireCropPointer(c, canvas){
+    function point(ev){
+      var r = canvas.getBoundingClientRect();
+      return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height, r: r };
+    }
+    function hitAt(p){
+      return ClipEdit.hitTest(currentBox(c), p.x, p.y, 12 / p.r.width, 12 / p.r.height, !!shapeRatio());
+    }
+    function cursorFor(hit){
+      return hit === 'nw' || hit === 'se' ? 'nwse-resize'
+           : hit === 'ne' || hit === 'sw' ? 'nesw-resize'
+           : hit === 'n' || hit === 's' ? 'ns-resize'
+           : hit === 'e' || hit === 'w' ? 'ew-resize'
+           : hit === 'move' ? 'move' : 'default';
+    }
+    canvas.addEventListener('pointerdown', function(ev){
+      if (!cropMode || !sessionWritable || ev.button !== 0) return;
+      var p = point(ev), hit = hitAt(p);
+      if (!hit) return;
+      var box = currentBox(c), f = frameOf(c);
+      /* a held shape is the box's own shape as it is now, so it survives a turn */
+      cropDrag = { handle: hit, box: box, from: p, now: null,
+                   ratio: shapeRatio() ? ClipEdit.pixelRatio(box, f.w, f.h) : null };
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+      ev.preventDefault();
+    });
+    canvas.addEventListener('pointermove', function(ev){
+      if (!cropMode) return;
+      var p = point(ev);
+      if (!cropDrag){ canvas.style.cursor = sessionWritable ? cursorFor(hitAt(p)) : 'default'; return; }
+      var f = frameOf(c);
+      cropDrag.now = cropDrag.handle === 'move'
+        ? ClipEdit.moveBox(cropDrag.box, p.x - cropDrag.from.x, p.y - cropDrag.from.y)
+        : ClipEdit.resizeBox(cropDrag.box, cropDrag.handle, p.x, p.y, cropDrag.ratio, f.w, f.h);
+      paintEditor();
+    });
+    function finish(ev){
+      if (!cropDrag) return;
+      var done = cropDrag.now;
+      cropDrag = null;
+      try { canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+      if (done) changeEdit(c, ClipEdit.withCrop(c.edit, done));
+    }
+    canvas.addEventListener('pointerup', finish);
+    canvas.addEventListener('pointercancel', finish);
+  }
+
+  /* the box being shown: the one being dragged, else the clip's, else all of the picture */
+  function currentBox(c){
+    if (cropDrag && cropDrag.now) return cropDrag.now;
+    var e = ClipEdit.normaliseEdit(c.edit);
+    return (e && e.crop) || { x: 0, y: 0, w: 1, h: 1 };
+  }
+
+  /* Paint when the picture changes, and keep painting while it plays. A window that is not
+     on screen is given no animation frames, so a timer is set beside the frame request and
+     whichever comes first does the work. */
+  function queueEditorPaint(){
+    if (!ed || edPaintFrame || edPaintTimer) return;
+    var run = function(){
+      if (edPaintFrame){ cancelAnimationFrame(edPaintFrame); edPaintFrame = 0; }
+      if (edPaintTimer){ clearTimeout(edPaintTimer); edPaintTimer = 0; }
+      paintEditor();
+      if (ed && !video.paused && !video.ended) queueEditorPaint();
+    };
+    edPaintFrame = requestAnimationFrame(run);
+    edPaintTimer = setTimeout(run, 80);
+  }
+  ['loadeddata', 'seeked', 'play', 'playing', 'pause', 'timeupdate'].forEach(function(n){
+    video.addEventListener(n, queueEditorPaint);
+  });
+  window.addEventListener('resize', queueEditorPaint);
+
+  /*
+   * The preview. The saved file is the original picture turned, then mirrored, then cropped
+   * (clipexport.js builds the filters in that order), and this draws it in the same order:
+   * the frame is centred, mirrored, turned, and drawn, and the part to keep is then moved
+   * into the canvas. While the box is being drawn the whole picture is shown with the
+   * outside of the box dimmed, because that is what there is to point at.
+   */
+  function paintEditor(){
+    if (!ed || !ed.canvas.isConnected) return;
+    var c = clipById(ed.id);
+    if (!c) return;
+    var cv = ed.canvas, ctx = ed.ctx;
+    var vw = video.videoWidth, vh = video.videoHeight;
+    var edit = ClipEdit.normaliseEdit(c.edit);
+    var turn = ClipEdit.totalTurn(rotation, edit);
+    var o = ClipEdit.orientedSize(vw || 16, vh || 9, turn);
+    var crop = (!cropMode && edit && edit.crop) ? edit.crop : null;
+    var viewW = crop ? crop.w * o.w : o.w, viewH = crop ? crop.h * o.h : o.h;
+
+    var availW = Math.max(120, ed.stage.clientWidth - 8);
+    var scale = Math.min(availW / viewW, 240 / viewH);
+    var cssW = Math.max(1, Math.round(viewW * scale)), cssH = Math.max(1, Math.round(viewH * scale));
+    var dpr = window.devicePixelRatio || 1;
+    var pw = Math.max(1, Math.round(cssW * dpr)), ph = Math.max(1, Math.round(cssH * dpr));
+    if (cv.width !== pw || cv.height !== ph){ cv.width = pw; cv.height = ph; }   /* resizing clears it */
+    cv.style.width = cssW + 'px';
+    cv.style.height = cssH + 'px';
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, pw, ph);
+    if (!(vw > 0 && vh > 0 && video.readyState >= 2)) return;         /* nothing to show yet */
+
+    var k = pw / viewW;                                  /* canvas pixels per picture pixel */
+    ctx.setTransform(k, 0, 0, k, crop ? -crop.x * o.w * k : 0, crop ? -crop.y * o.h * k : 0);
+    ctx.translate(o.w / 2, o.h / 2);
+    if (edit && edit.mirror) ctx.scale(-1, 1);           /* after the turn, so it comes first here */
+    ctx.rotate(turn * Math.PI / 180);
+    ctx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    if (cropMode) paintCropBox(ctx, cv, c, dpr);
+  }
+
+  function paintCropBox(ctx, cv, c, dpr){
+    var b = currentBox(c), W = cv.width, H = cv.height;
+    var x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
+    var accent = themeColor('--accent-2', '#6fcfc8');
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(0, 0, W, y);
+    ctx.fillRect(0, y + h, W, H - y - h);
+    ctx.fillRect(0, y, x, h);
+    ctx.fillRect(x + w, y, W - x - w, h);
+    ctx.lineWidth = dpr;
+    ctx.strokeStyle = 'rgba(255,255,255,.35)';
+    ctx.beginPath();
+    for (var i = 1; i < 3; i++){
+      ctx.moveTo(x + w * i / 3, y); ctx.lineTo(x + w * i / 3, y + h);
+      ctx.moveTo(x, y + h * i / 3); ctx.lineTo(x + w, y + h * i / 3);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 2 * dpr;
+    ctx.strokeStyle = accent;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = accent;
+    var s = 4 * dpr;
+    var pts = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
+    if (!shapeRatio()) pts.push([x + w / 2, y], [x + w / 2, y + h], [x, y + h / 2], [x + w, y + h / 2]);
+    pts.forEach(function(p){ ctx.fillRect(p[0] - s, p[1] - s, 2 * s, 2 * s); });
+  }
+
+  /* ---------- downloading a YouTube video ---------- */
+  /* The download itself is the main process's job (electron/ytdl.js): this sends it a
+     link and shows what it reports. It is for finished videos, and the person has to say
+     they may save the one in front of them, once. What comes back is a file like any
+     other, so it opens as an ordinary session - with a frame to draw on, offline, and
+     clips - and keeps a note of where it came from. */
+  var dl = null;                      /* the download in front of the person, or null */
+  var downloadAck = false;
+  var DL_HEIGHTS = [1080, 720, 480];
+
+  function fmtBytes(n){
+    if (!isFinite(n) || n <= 0) return '';
+    return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+  }
+  function fmtLeft(sec){
+    if (!isFinite(sec) || sec < 0) return '';
+    if (sec < 90) return Math.round(sec) + ' s';
+    return Math.round(sec / 60) + ' min';
+  }
+
+  /* the folder shown in the download window and in Preferences */
+  function refreshDownloadDir(){
+    return Promise.resolve(DESKTOP.downloadDir ? DESKTOP.downloadDir() : '').then(function(def){
+      var shown = dlDir || def || '';
+      $('dl-dest').textContent = shown;
+      $('dl-dest').title = shown;
+      $('dl-dir-text').textContent = shown || '—';
+      $('editor-dl-dir').textContent = shown || '—';
+      $('editor-dl-dir').title = shown;
+      $('dl-dir-text').title = shown;
+      return shown;
+    });
+  }
+  function chooseDownloadDir(){
+    return Promise.resolve(DESKTOP.chooseDownloadDir(dlDir || undefined)).then(function(p){
+      if (!p) return;
+      dlDir = p;
+      savePrefs();
+      refreshDownloadDir();
+      refreshDlFolders();
+    });
+  }
+  $('dl-dest-change').addEventListener('click', chooseDownloadDir);
+  $('dl-dir-change').addEventListener('click', chooseDownloadDir);
+  $('editor-dl-dir-change').addEventListener('click', chooseDownloadDir);
+  $('dl-dir-open').addEventListener('click', function(){ DESKTOP.openDownloadDir(dlDir || undefined); });
+
+  function showDlError(err){
+    var e = err || {};
+    $('dl-error').textContent = e.message || 'Something went wrong.';
+    /* the failures a newer downloader can fix */
+    $('dl-update').classList.toggle('hidden', ['bot', 'extractor', 'failed'].indexOf(e.code) < 0);
+  }
+
+  /* what the video offers, as the choices of quality that are actually different */
+  function fillQualities(info){
+    var sel = $('dl-quality');
+    sel.innerHTML = '';
+    var have = info.heights || [], seen = {};
+    DL_HEIGHTS.forEach(function(ceiling){
+      var chosen = 0;
+      have.forEach(function(h){ if (h <= ceiling && h > chosen) chosen = h; });
+      var tag = have.length ? (chosen || ceiling) : ceiling;
+      if (seen[tag]) return;                         /* the same picture under two names */
+      seen[tag] = true;
+      var size = fmtBytes(info.bytes && info.bytes[ceiling]);
+      var o = document.createElement('option');
+      o.value = ceiling;
+      o.textContent = tag + 'p' + (size ? ' · about ' + size : '') + (ceiling === 1080 ? ' · best' : '');
+      sel.appendChild(o);
+    });
+  }
+
+  function openDownload(videoId, fromKey){
+    var mine = dl = {
+      videoId: videoId, link: 'https://www.youtube.com/watch?v=' + videoId,
+      info: null, fromKey: fromKey || null, running: false
+    };
+    ['dl-card', 'dl-options', 'dl-progress'].forEach(function(id){ $(id).classList.add('hidden'); });
+    $('dl-error').textContent = '';
+    $('dl-update').classList.add('hidden');
+    $('dl-lookup').textContent = 'Looking up the video…';
+    $('dl-start').disabled = true;
+    $('dl-start').textContent = 'Download';
+    $('dl-cancel').textContent = 'Cancel';
+    $('download-modal').classList.add('open');
+    refreshDownloadDir();
+
+    Promise.resolve(DESKTOP.probeVideo(mine.link)).then(function(r){
+      if (dl !== mine) return;                       /* closed while it was looking */
+      $('dl-lookup').textContent = '';
+      if (!r || !r.ok){ showDlError(r && r.error); return; }
+
+      var info = mine.info = r.info;
+      var thumb = /^https:\/\//.test(info.thumbnail || '') ? info.thumbnail : '';
+      $('dl-thumb').src = thumb;
+      $('dl-thumb').classList.toggle('hidden', !thumb);
+      $('dl-title').textContent = info.title || mine.videoId;
+      $('dl-sub').textContent = [info.channel, info.duration ? fmt(info.duration) : ''].filter(Boolean).join(' · ');
+      fillQualities(info);
+      $('dl-ack').checked = downloadAck;
+      $('dl-ack-row').classList.toggle('hidden', downloadAck);
+      $('dl-card').classList.remove('hidden');
+      $('dl-options').classList.remove('hidden');
+      $('dl-start').disabled = false;
+      $('dl-start').focus();
+    }, function(){
+      if (dl === mine){ $('dl-lookup').textContent = ''; showDlError({ message: 'The video could not be looked up.' }); }
+    });
+  }
+
+  function closeDownload(){
+    if (dl && dl.running) return;                    /* only the Cancel button stops a download */
+    pendingFolder = null;                            /* given up: the folder was for that video */
+    $('download-modal').classList.remove('open');
+    dl = null;
+  }
+  $('dl-cancel').addEventListener('click', function(){
+    if (dl && dl.running){ DESKTOP.cancelDownload(); return; }
+    closeDownload();
+  });
+  wireModal($('download-modal'), closeDownload);
+
+  $('dl-start').addEventListener('click', function(){
+    var mine = dl;
+    if (!mine || !mine.info || mine.running) return;
+    if (!downloadAck){
+      if (!$('dl-ack').checked){
+        $('dl-error').textContent = 'Tick the box to say you may save this video.';
+        $('dl-ack').focus();
+        return;
+      }
+      downloadAck = true;
+      savePrefs();
+    }
+    var height = parseInt($('dl-quality').value, 10) || 1080;
+    mine.running = true;
+    $('dl-error').textContent = '';
+    $('dl-update').classList.add('hidden');
+    $('dl-options').classList.add('hidden');
+    $('dl-progress').classList.remove('hidden');
+    $('dl-progress').querySelector('.dl-bar').classList.add('busy');
+    $('dl-bar-fill').style.width = '';
+    $('dl-progress-text').textContent = 'Starting…';
+    $('dl-start').disabled = true;
+    $('dl-cancel').textContent = 'Cancel download';
+
+    Promise.resolve(DESKTOP.downloadVideo(mine.link, {
+      dir: dlDir || undefined, height: height,
+      expectedBytes: (mine.info.bytes && mine.info.bytes[height]) || 0
+    })).then(function(r){
+      if (dl !== mine) return;
+      mine.running = false;
+      if (r && r.ok && r.file){ finishDownload(mine, r.file); return; }
+
+      /* back to the choices, with what went wrong */
+      $('dl-progress').classList.add('hidden');
+      $('dl-options').classList.remove('hidden');
+      $('dl-start').disabled = false;
+      $('dl-cancel').textContent = 'Cancel';
+      if (r && r.error && r.error.code === 'cancelled') $('dl-error').textContent = '';
+      else showDlError(r && r.error);
+    }, function(){
+      if (dl !== mine) return;
+      mine.running = false;
+      $('dl-progress').classList.add('hidden');
+      $('dl-options').classList.remove('hidden');
+      $('dl-start').disabled = false;
+      $('dl-cancel').textContent = 'Cancel';
+      showDlError({ message: 'The download failed.' });
+    });
+  });
+
+  if (DESKTOP.onDownloadProgress){
+    DESKTOP.onDownloadProgress(function(p){
+      if (!dl || !dl.running || !p || p.id !== dl.videoId) return;
+      var box = $('dl-progress').querySelector('.dl-bar');
+      var known = p.phase === 'downloading' && typeof p.percent === 'number';
+      box.classList.toggle('busy', !known);
+      if (known) $('dl-bar-fill').style.width = p.percent + '%';
+      var what = p.phase === 'merging' ? 'Joining the picture and the sound…'
+               : p.phase === 'done' ? 'Done'
+               : p.phase === 'starting' ? 'Starting…'
+               : (p.stream >= 2 ? 'Downloading the sound' : 'Downloading the video');
+      var bits = [what];
+      if (known) bits[0] += ' · ' + Math.round(p.percent) + '%';
+      if (p.speed > 0) bits.push(fmtBytes(p.speed) + '/s');
+      if (p.eta > 0 && known) bits.push(fmtLeft(p.eta) + ' left');
+      $('dl-progress-text').textContent = bits.join(' · ');
+    });
+  }
+
+  $('dl-update').addEventListener('click', function(){
+    var mine = dl;
+    if (!mine || mine.running) return;
+    var btn = $('dl-update');
+    btn.disabled = true;
+    $('dl-error').textContent = 'Updating the downloader…';
+    Promise.resolve(DESKTOP.toolsUpdate()).then(function(r){
+      btn.disabled = false;
+      if (dl !== mine) return;
+      if (r && r.ok){ openDownload(mine.videoId, mine.fromKey); return; }   /* look again with the new one */
+      $('dl-error').textContent = (r && r.message) || 'The update did not work.';
+    });
+  });
+
+  /* The file is on disk: open it as a session of its own. It lands in the vault of the
+     YouTube session it came from, named for the video, and remembers where it is from. */
+  function finishDownload(d, file){
+    closeDownloadNow();
+    pendingClipName = (d.info.title || '').slice(0, 80) || null;
+    loadFilePath(file, null, {
+      vault: d.fromKey ? vaultOf(d.fromKey) : undefined,
+      downloadedFrom: { videoId: d.videoId, url: d.link, title: d.info.title || '', at: Date.now() }
+    });
+    setNotice('Downloaded “' + (d.info.title || file.name) + '”. You can cut clips from it now.', 12000);
+    if (d.fromKey) offerNotesAcross(d.fromKey);
+  }
+  function closeDownloadNow(){
+    $('download-modal').classList.remove('open');
+    dl = null;
+  }
+
+  /* The notes made on the YouTube version line up with the downloaded one - it is the
+     same recording - so offer to bring them over. Only ever adds, and the originals stay. */
+  function offerNotesAcross(fromKey){
+    var toKey = videoKey;
+    store.get(fromKey).then(function(list){
+      if (!isNoteList(list) || !list.length) return;
+      var n = list.length;
+      if (!confirm('The YouTube version of this video has ' + n + ' note' + (n === 1 ? '' : 's') +
+                   '.\n\nCopy ' + (n === 1 ? 'it' : 'them') + ' across, so ' +
+                   (n === 1 ? 'it appears' : 'they appear') + ' on the downloaded video too?\n\n' +
+                   'The originals stay where they are.')) return;
+      return store.get(toKey).then(function(existing){
+        var res = mergeNoteLists(existing, list);
+        if (!res.addedNotes && !res.addedComments) return;
+        return store.set(toKey, res.notes).then(function(){
+          if (videoKey === toKey){
+            notes = res.notes;
+            overlayKey = null;
+            renderNotes(); renderMarks(); touchLibrary();
+          }
+          setNotice('Copied ' + res.addedNotes + ' note' + (res.addedNotes === 1 ? '' : 's') + ' across.', 9000);
+        });
+      });
+    });
+  }
+
+  $('segment-download-btn').addEventListener('click', function(){
+    var link = parseYouTube($('segment-url').value);
+    if (!link){
+      segmentError('Paste the link of the YouTube video to download first.', 'segment-url');
+      return;
+    }
+    /* if this video already has a session here, its notes can follow it */
+    var known = null;
+    for (var i = 0; i < library.length; i++){
+      if (innerOf(library[i].key) === 'vnotes:yt:' + link.videoId){ known = library[i]; break; }
+    }
+    takeFolderChoice();
+    closeNewSession();
+    openDownload(link.videoId, known ? known.key : null);
+  });
+  $('clip-download-btn').addEventListener('click', function(){
+    if (source && source.videoId) openDownload(source.videoId, videoKey);
+  });
+
+  /* ---------- the video tools, in Preferences ---------- */
+  function refreshTools(){
+    refreshDownloadDir();
+    var line = $('tools-line');
+    if (!DESKTOP.toolsStatus){ line.textContent = 'not available'; return Promise.resolve(); }
+    line.textContent = 'checking…';
+    return Promise.resolve(DESKTOP.toolsStatus()).then(function(s){
+      if (!s){ line.textContent = 'not available'; return; }
+      var y = s.ytdlp && s.ytdlp.version ? 'downloader ' + s.ytdlp.version + (s.ytdlp.updated ? ' (updated)' : '') : 'downloader missing';
+      var f = s.ffmpeg && s.ffmpeg.version ? 'cutter ' + s.ffmpeg.version : 'cutter missing';
+      line.textContent = y + ' · ' + f;
+    });
+  }
+  $('tools-update').addEventListener('click', function(){
+    var btn = $('tools-update');
+    btn.disabled = true;
+    $('tools-line').textContent = 'updating…';
+    Promise.resolve(DESKTOP.toolsUpdate()).then(function(r){
+      btn.disabled = false;
+      $('tools-hint').textContent = (r && r.message) || 'The update did not work.';
+      return refreshTools();
+    });
   });
 
   /* ---------- sharing a clip ---------- */
@@ -3269,6 +4883,13 @@
     if (e){ e.rotation = rotation; saveLibrary(); }
     overlayKey = null;
     syncOverlay(player.getTime(), true);
+    /* a saved clip was made with the old turn, and a clip's preview is drawn with the new */
+    if (clips.length){
+      renderClips();
+      if (clips.some(function(c){ return c.edit && c.edit.crop; })){
+        setNotice('A crop is drawn on the picture as it is turned — look over the crops on your clips again.', 9000);
+      }
+    }
   });
 
   /* ---------- highlighting the note playback has reached ---------- */
@@ -3486,6 +5107,7 @@
   }
 
   var SUMMARY_PREFIX = 'vnotes:summary:';
+  var CLIPS_PREFIX = 'vnotes:clips:';
 
   /* A backup keeps each key's vault, and records what the vaults were called, because
      two vaults can hold the same video and flattening them would quietly drop one.
@@ -3517,11 +5139,18 @@
       return Promise.all(wanted.map(function(k){
         return store.get(k).then(function(v){ return { key: k, value: v }; });
       })).then(function(rows){
-        var videos = {}, summaries = {}, total = 0, notesWith = 0;
+        var videos = {}, summaries = {}, clipSets = {}, total = 0, notesWith = 0, clipTotal = 0;
         rows.forEach(function(r){
           if (innerOf(r.key).indexOf(SUMMARY_PREFIX) === 0){
             if (r.value && typeof r.value.text === 'string' && r.value.text.trim()){
               summaries[backupVaultKey(r.key)] = r.value;
+            }
+            return;
+          }
+          if (innerOf(r.key).indexOf(CLIPS_PREFIX) === 0){
+            if (r.value && Array.isArray(r.value.clips) && r.value.clips.length){
+              clipSets[backupVaultKey(r.key)] = r.value.clips.map(plainClip);
+              clipTotal += r.value.clips.length;
             }
             return;
           }
@@ -3530,14 +5159,14 @@
           }
         });
         var sCount = Object.keys(summaries).length;
-        if (!total && !sCount){ setNotice('There is nothing to back up yet.'); return; }
+        if (!total && !sCount && !clipTotal){ setNotice('There is nothing to back up yet.'); return; }
         var vaultNames = {};
         vaults.forEach(function(v){ vaultNames[v.id] = v.name; });
         var payload = {
           format: 'video-notes-backup', version: 1,
           saved: new Date().toISOString(),
           vaults: vaultNames,
-          library: library, videos: videos, summaries: summaries
+          library: library, videos: videos, summaries: summaries, clips: clipSets
         };
         var stamp = new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
         downloadBlob(new Blob([JSON.stringify(payload)], { type:'application/json' }),
@@ -3546,6 +5175,7 @@
         if (total) bits.push(total + ' note' + (total === 1 ? '' : 's') +
                              ' across ' + notesWith + ' video' + (notesWith === 1 ? '' : 's'));
         if (sCount) bits.push(sCount + ' summar' + (sCount === 1 ? 'y' : 'ies'));
+        if (clipTotal) bits.push(clipTotal + ' clip' + (clipTotal === 1 ? '' : 's'));
         setNotice('Backed up ' + bits.join(' and ') + '.');
       });
     });
@@ -3591,9 +5221,32 @@
     return Promise.all(jobs).then(function(){ return { added: added, kept: kept }; });
   }
 
+  /* Clips a backup has that this vault does not, by id. Only ever adds: one that is
+     already here is left exactly as it is, whatever the backup says about it. */
+  function restoreClipSets(map, data){
+    if (!map) return Promise.resolve(0);
+    var added = 0;
+    var jobs = Object.keys(map).map(function(payloadKey){
+      var incoming = map[payloadKey];
+      if (!Array.isArray(incoming) || !incoming.length) return Promise.resolve();
+      var k = restoreVaultKey(payloadKey, data);
+      return store.get(k).then(function(existing){
+        var have = {};
+        ((existing && existing.clips) || []).forEach(function(c){ have[c.id] = true; });
+        var fresh = incoming.filter(function(c){
+          return c && c.id && typeof c.start === 'number' && typeof c.end === 'number' && !have[c.id];
+        }).map(plainClip);
+        if (!fresh.length) return;
+        added += fresh.length;
+        return store.set(k, { clips: fresh });
+      });
+    });
+    return Promise.all(jobs).then(function(){ return added; });
+  }
+
   function restoreBackup(data){
     var keys = Object.keys(data.videos || {});
-    var added = 0, touched = 0, summaryAdded = 0, summaryKept = 0, commentsAdded = 0;
+    var added = 0, touched = 0, summaryAdded = 0, summaryKept = 0, commentsAdded = 0, clipsAdded = 0;
 
     var work = keys.map(function(payloadKey){
       var incoming = data.videos[payloadKey];
@@ -3613,11 +5266,15 @@
       return restoreSummaries(data.summaries, data);
     }).then(function(res){
       summaryAdded = res.added; summaryKept = res.kept;
+      return restoreClipSets(data.clips, data);
+    }).then(function(n){
+      clipsAdded = n;
       return mergeLibrary(data.library);
     }).then(function(){
       /* Reload whatever is open so restored notes show up immediately. */
       if (videoKey){
         loadSummary();
+        loadClips();
         return store.get(videoKey).then(function(saved){
           notes = Array.isArray(saved) ? saved : notes;
           overlayKey = null;
@@ -3634,6 +5291,8 @@
                                    ' on notes you already had');
       if (summaryAdded) bits.push((bits.length ? 'and ' : 'Restored ') + summaryAdded +
                                   ' summar' + (summaryAdded === 1 ? 'y' : 'ies'));
+      if (clipsAdded) bits.push((bits.length ? 'and ' : 'Restored ') + clipsAdded +
+                                ' clip' + (clipsAdded === 1 ? '' : 's'));
       var msg = bits.length ? bits.join(' ') + '. Nothing was removed.'
                             : 'Everything in that backup was already here — nothing to add.';
       if (summaryKept) msg += ' ' + summaryKept + ' summar' + (summaryKept === 1 ? 'y was' : 'ies were') +

@@ -53,6 +53,105 @@ const LIBRARY_FILE = /^library\..+\.json$/i;
 const SUMMARY_FILE = /^summary\..+\.md$/i;
 const TRASH_FILE = /^trash\..+\.json$/i;
 
+/*
+ * Small lists of records that each have an id - a session's clips, and later a match's
+ * videos and cuts. Notes are merged by id with tombstones for deletions; these follow
+ * the same one-file-per-coach rule, so a shared vault stays conflict-free:
+ *
+ *   clips.<coach>.json  { key, author, saved,
+ *                         records: { clips: [ { id, ..., updated, by } ] },
+ *                         removed: { clips: [ { id, at } ] } }
+ *
+ * Reading merges every coach's file: per id the newest `updated` wins, and a deletion
+ * hides a record unless it was edited after the deletion. Writing puts only what this
+ * coach created, changed or removed into this coach's own file - a record somebody else
+ * made, left alone, is never copied into yours. Nothing is ever deleted from disk; a
+ * "removed" record is only hidden by a tombstone.
+ *
+ * Each family names its collections and how to order them. The renderer sees one
+ * object of arrays, { clips: [...] }, in and out.
+ */
+const RECORD_FAMILIES = [
+  {
+    kind: 'clips',
+    prefix: 'vnotes:clips:',
+    file: /^clips\..+\.json$/i,
+    sets: { clips: (a, b) => (a.start || 0) - (b.start || 0) || String(a.id).localeCompare(String(b.id)) }
+  }
+];
+
+function familyOf(key){
+  for (const f of RECORD_FAMILIES) if (key.startsWith(f.prefix)) return f;
+  return null;
+}
+function isRecordFile(name){
+  return RECORD_FAMILIES.some((f) => f.file.test(name));
+}
+
+/* newer edit wins; on an exact tie the larger coach name does, so every machine picks
+   the same one */
+function newerRecord(a, b){
+  const au = a.updated || 0, bu = b.updated || 0;
+  if (au !== bu) return au > bu;
+  return String(a.by || '') > String(b.by || '');
+}
+
+/* the same sort order of keys regardless of how a record was built, so two records can
+   be compared as text */
+function stableJson(v){
+  return JSON.stringify(v, (k, x) => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return x;
+    const o = {};
+    for (const kk of Object.keys(x).sort()) o[kk] = x[kk];
+    return o;
+  });
+}
+function bare(r){
+  const o = Object.assign({}, r);
+  delete o.updated;
+  delete o.by;
+  return o;
+}
+function sameRecord(a, b){ return stableJson(bare(a)) === stableJson(bare(b)); }
+
+/*
+ * One collection, merged across coaches. recordLists and tombstoneLists are arrays of
+ * arrays, one per file. Pure, so the rule can be tested without a folder.
+ */
+function mergeRecords(recordLists, tombstoneLists, sort){
+  const best = new Map();
+  for (const list of recordLists){
+    if (!Array.isArray(list)) continue;
+    for (const r of list){
+      if (!r || typeof r.id === 'undefined') continue;
+      const have = best.get(r.id);
+      if (!have || newerRecord(r, have)) best.set(r.id, r);
+    }
+  }
+  const gone = goneTimes(tombstoneLists);
+  const out = [];
+  for (const r of best.values()){
+    const g = gone.get(r.id);
+    if (g !== undefined && g >= (r.updated || 0)) continue;
+    out.push(Object.assign({}, r));
+  }
+  if (sort) out.sort(sort);
+  return out;
+}
+
+/* id -> the latest moment anybody deleted it */
+function goneTimes(tombstoneLists){
+  const gone = new Map();
+  for (const list of tombstoneLists){
+    if (!Array.isArray(list)) continue;
+    for (const t of list){
+      if (!t || typeof t.id === 'undefined') continue;
+      gone.set(t.id, Math.max(gone.get(t.id) || 0, t.at || 0));
+    }
+  }
+  return gone;
+}
+
 function listDir(dir){
   try { return fs.readdirSync(dir); } catch (e) { return []; }
 }
@@ -318,7 +417,9 @@ class FolderStore {
   _keyInFolder(dir){
     const names = listDir(dir);
     for (const n of names){
-      if (n !== 'session.json' && !NOTES_FILE.test(n)) continue;
+      /* a clips or match file carries its session's key too, so a folder that holds
+         only those is still recognised as that session rather than as a plain folder */
+      if (n !== 'session.json' && !NOTES_FILE.test(n) && !isRecordFile(n)) continue;
       const doc = parseJson(readIfPresent(path.join(dir, n)));
       if (doc && doc.key) return doc.key;
     }
@@ -409,6 +510,9 @@ class FolderStore {
       return this._readAllSummaries(dirs);
     }
 
+    const fam = familyOf(key);
+    if (fam) return this._getRecords(fam, key.slice(fam.prefix.length));
+
     if (key.startsWith(TRASH_PREFIX)){
       const dirs = this._allDirs(key.slice(TRASH_PREFIX.length));
       if (!dirs.length) return null;
@@ -464,6 +568,126 @@ class FolderStore {
   }
 
   _readNotes(dir){ return this._readNotesAcross([dir]); }
+
+  /* ---------- record sets: clips now, a match's videos and cuts later ---------- */
+
+  /* Every coach's file, merged. `any` says whether a file of this family exists at all,
+     so an empty list can be told from a session that has never had one. */
+  _readRecordsAcross(fam, dirs){
+    const names = Object.keys(fam.sets);
+    const recs = {}, tombs = {};
+    for (const n of names){ recs[n] = []; tombs[n] = []; }
+    let any = false;
+
+    for (const dir of dirs){
+      for (const file of listDir(dir)){
+        if (!fam.file.test(file)) continue;
+        const doc = parseJson(readIfPresent(path.join(dir, file)));
+        if (!doc) continue;
+        any = true;
+        for (const n of names){
+          if (doc.records && Array.isArray(doc.records[n])) recs[n].push(doc.records[n]);
+          if (doc.removed && Array.isArray(doc.removed[n])) tombs[n].push(doc.removed[n]);
+        }
+      }
+    }
+    const merged = {}, gone = {};
+    for (const n of names){
+      merged[n] = mergeRecords(recs[n], tombs[n], fam.sets[n]);
+      gone[n] = goneTimes(tombs[n]);
+    }
+    return { merged, gone, any };
+  }
+
+  _getRecords(fam, sessionKey){
+    const dirs = this._allDirs(sessionKey);
+    if (!dirs.length) return null;
+    const r = this._readRecordsAcross(fam, dirs);
+    return r.any ? JSON.stringify(r.merged) : null;
+  }
+
+  /*
+   * What a save sends is what changed, not the list it was working from:
+   *
+   *   { clips: [ ...records that are new or edited... ],
+   *     removed: { clips: [ ...ids the person deleted... ] } }
+   *
+   * That is the whole contract, and it is what keeps a shared vault safe. A window that
+   * has been open for an hour holds an hour-old copy of the list; if saving sent the
+   * list, then saving one rename would delete whatever another coach added meanwhile and
+   * bring back whatever they deleted. Sending only the change means a record nobody
+   * touched is never rewritten, never deleted and never resurrected by someone else's
+   * save, and the merge on read does the rest.
+   *
+   * Each new or edited record is stamped with who and when, and goes into this coach's
+   * file only. A record that is already exactly as sent is left alone, and a save that
+   * changes nothing does not touch the disk at all.
+   */
+  _writeRecords(fam, sessionKey, incoming){
+    const dirs = this._allDirs(sessionKey);
+    const before = this._readRecordsAcross(fam, dirs);
+    const writeDir = dirs.length ? dirs[0] : null;
+    const mineName = this._mine(fam.kind);
+    const mine = (writeDir && parseJson(readIfPresent(path.join(writeDir, mineName)))) || {};
+
+    const records = {}, removed = {};
+    for (const n of Object.keys(fam.sets)){
+      records[n] = (mine.records && Array.isArray(mine.records[n])) ? mine.records[n].slice() : [];
+      removed[n] = (mine.removed && Array.isArray(mine.removed[n])) ? mine.removed[n].slice() : [];
+    }
+
+    const now = Date.now();
+    let changed = false;
+    const removals = (incoming.removed && typeof incoming.removed === 'object') ? incoming.removed : {};
+
+    for (const n of Object.keys(fam.sets)){
+      const have = new Map(before.merged[n].map((r) => [r.id, r]));
+      const goneAt = new Map(before.gone[n]);
+
+      /* deletions first, so an id that is both removed and sent comes out as sent */
+      if (Array.isArray(removals[n])){
+        for (const id of removals[n]){
+          const was = have.get(id);
+          if (!was) continue;                                  /* not there to remove */
+          const at = Math.max(now, (was.updated || 0) + 1);
+          removed[n] = removed[n].filter((t) => t && t.id !== id);
+          removed[n].push({ id, at });
+          goneAt.set(id, at);
+          have.delete(id);
+          changed = true;
+        }
+      }
+
+      if (!Array.isArray(incoming[n])) continue;
+      for (const r of incoming[n]){
+        if (!r || typeof r.id === 'undefined') continue;
+        const was = have.get(r.id);
+        if (was && sameRecord(was, r)) continue;               /* already exactly this */
+
+        /* newer than the version it replaces and than any deletion of it, so an edit
+           always beats the thing it is editing */
+        const updated = Math.max(now, was ? (was.updated || 0) + 1 : 0,
+                                 goneAt.has(r.id) ? goneAt.get(r.id) + 1 : 0);
+        const next = Object.assign({}, r, { updated, by: this.author });
+        const at = records[n].findIndex((x) => x && x.id === r.id);
+        if (at >= 0) records[n][at] = next; else records[n].push(next);
+        have.set(r.id, next);
+        changed = true;
+      }
+    }
+
+    if (!changed) return true;
+
+    const dir = writeDir || this.sessionDir(sessionKey, this._hintFor(sessionKey));
+    writeAtomic(path.join(dir, mineName), JSON.stringify({
+      key: sessionKey,
+      author: this.author,
+      saved: new Date().toISOString(),
+      records,
+      removed
+    }, null, 2));
+    return true;
+  }
 
   /* A deletion has to travel too, or a note another coach removed would come back from
      their file on the next read. The note itself stays in their trash. */
@@ -602,6 +826,14 @@ class FolderStore {
       return true;
     }
 
+    const fam = familyOf(key);
+    if (fam){
+      let parsed;
+      try { parsed = JSON.parse(value); } catch (e) { return false; }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+      return this._writeRecords(fam, key.slice(fam.prefix.length), parsed);
+    }
+
     /* A session is an array of notes. Anything else with a vnotes-ish key is stored
        as a plain file rather than assumed to be one - an unexpected shape should not
        be able to break the store. */
@@ -640,6 +872,9 @@ class FolderStore {
       if (names.some((n) => n === 'session.json' || NOTES_FILE.test(n))) out.push(key);
       if (names.some((n) => n === 'summary.md' || SUMMARY_FILE.test(n))) out.push(SUMMARY_PREFIX + key);
       if (names.some((n) => n === 'trash.json' || TRASH_FILE.test(n))) out.push(TRASH_PREFIX + key);
+      for (const fam of RECORD_FAMILIES){
+        if (names.some((n) => fam.file.test(n))) out.push(fam.prefix + key);
+      }
     }
     return out;
   }
@@ -661,13 +896,15 @@ class FolderStore {
       for (const name of listDir(dir)){
         const mine = name === this._mine('notes') || name === this._mine('deleted') ||
                      name === this._mine('trash') || name === this._mine('summary', '.md') ||
-                     name === this._mine('summary', '.meta.json');
+                     name === this._mine('summary', '.meta.json') ||
+                     RECORD_FAMILIES.some((f) => name === this._mine(f.kind));
         if (!mine) continue;
         try { fs.unlinkSync(path.join(dir, name)); } catch (e) {}
       }
 
+      /* another coach's clips or match setup is their work too: it keeps the folder */
       const left = listDir(dir);
-      if (left.some((n) => n === 'session.json' || NOTES_FILE.test(n))) continue;
+      if (left.some((n) => n === 'session.json' || NOTES_FILE.test(n) || isRecordFile(n))) continue;
       try { fs.rmSync(dir, { recursive: true, force: true }); emptied++; } catch (e) {}
     }
 
@@ -867,4 +1104,4 @@ class FolderStore {
   }
 }
 
-module.exports = { FolderStore, safeSegment };
+module.exports = { FolderStore, safeSegment, mergeRecords, RECORD_FAMILIES };

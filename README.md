@@ -211,6 +211,15 @@ Artifacts land in `dist/installer/` and `dist/portable/`; `dist/win-unpacked/` i
 intermediate both are built from. The first build downloads a Windows toolchain, so give it
 a few minutes.
 
+It first runs `npm run tools`, which fetches the programs the app ships with for
+downloading and cutting video — yt-dlp, a small JavaScript engine for it (QuickJS-ng) and
+ffmpeg, about 140 MB to download — into `build/tools/` (git-ignored). They are pinned by
+version and SHA-256 in `build/tools.json`; a file that does not match is refused and
+deleted, and a second run touches no network. To move to a newer one, change its entry in
+`tools.json` (the hash comes from the publisher's own checksum file) and run
+`npm run tools -- --force`. ffmpeg is the bulk of the installer's extra size. Their licences
+— ffmpeg and the yt-dlp executable are GPL — ship beside them in `THIRD-PARTY-NOTICES.md`.
+
 ### Releasing
 
 Tagging a version is what publishes it. A workflow builds on Windows and uploads both exes
@@ -284,24 +293,108 @@ says so and offers to point at its new location — your notes reattach either w
 Folders nest, and they are real folders: grouping a session moves its folder inside the
 `Notes` tree, so what you see on the home screen is what you see in Explorer.
 
+**The vault you are working in** — the list left of **Home** picks a vault: Home and the
+video editor show only its sessions, and new sessions go into it (it becomes the default).
+**All vaults** shows everything again. **Add a vault…** is in the same list.
+
+**A new session in a folder** — **+ New session → Folder** lists the folders of that vault
+(not the sessions themselves) and can make a new one. The session is created inside it.
+
+**Where downloads and clips go** — downloaded videos are kept in a folder of their own,
+shown on the Video editor page and set under **Preferences → Downloads and clips**, never in
+a vault, so big files do not land on a shared drive. In the Clips tab, **Save clips to** picks
+where exported clips go: `Clips/<session>` in the downloads folder (the default), any folder
+in the downloads folder, or a folder of the vault you are working in, which the clip goes
+straight into.
+
+**The video editor** — the **Video editor** tab beside **Home** is where you download and
+edit. Paste a YouTube link and click **Download…**, open a video file, or pick one of your
+videos from the list; it opens with the clip tools as the whole side panel and the note-taking
+put away. Clips belong to the video, so the same clips are in its **Clips** tab when you take
+notes on it, and **Notes** at the top switches back.
+
+**Downloading a YouTube video** — paste its link in the **Video editor** or **+ New session** and click
+**Download…** (or open the video, go to its **Clips** tab and click **Download video…**).
+Pick a quality and it saves into the folder under **Preferences → Downloads and clips**
+(your *Downloads* folder, in a **Video Notes** folder, unless you change it). It has to be a
+*finished* video: a stream that is still live, or has not started, is turned down with a
+plain sentence. The first time, you are asked to confirm you may save the video — only save
+what is yours or what you have permission to keep; YouTube's terms do not allow the rest.
+When it is done it opens as a session of its own, as an ordinary video file (so it plays
+offline and you can draw on any frame), and if the YouTube version had notes you are offered
+them on the new one. The originals stay where they were.
+
+It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the app carries. YouTube changes
+things from time to time and an old downloader stops working; **Update downloader** in
+Preferences fetches the newest one, and only when you click it.
+
+**Cutting and editing clips** — the **Clips** tab, beside Notes, is where every clip and
+editing tool lives. On a video file, mark where a clip starts and ends with <kbd>I</kbd> and
+<kbd>O</kbd> (they work from either tab), then press <kbd>C</kbd> or **Add clip**. It lands in
+the list with the cursor in its name: type the name of the person it is for. Each clip can be
+played, trimmed (**In** / **Out** take the current moment), renamed and removed, and shows as
+a bar on the timeline. A YouTube video has the same tab, where **Make clip** opens the marked
+part as a session of its own and **Download video…** saves it so it can be cut like a file.
+
+**Edit** on a clip opens an editor with a preview of the clip as it will be saved:
+**Turn** left or right, **Mirror** (left and right swapped), **Flip** (top and bottom
+swapped), **Crop** (drag a box over the picture, or pick a shape to hold it to — 16:9, 4:3,
+1:1 for a square, 4:5, or 9:16 for a phone held upright), **Speed** (¼× to 2×, for slow
+motion) and **Remove the sound**. Everything
+is stored on the clip as a small `edit` record and applied by ffmpeg when the clip is
+exported; the video itself is never touched, and **Reset** puts the clip back as filmed. The
+preview is drawn from the same description the export is made from, and
+`electron/clipeditparitytest.js` holds the two to the same picture against a real ffmpeg.
+
+**Export** saves a clip as an ordinary video file — the picture and sound, with its edits — in
+`Clips/<session>/<name>.mp4` under the same folder, and **Export all** does every clip that is
+not saved yet. Clips are re-encoded so they start exactly where you marked them and play on any
+phone; **Quick cut** copies instead, which is instant but can start a few seconds early and
+cannot carry edits, so an edited clip is always saved the full way. A clip is never exported
+over another file (a second one is `Name (2).mp4`), a clip you change after saving it says
+*Changed since saved*, and removing a clip never deletes the file made from it. A session's
+clips and their edits are kept beside its notes in a `clips.<name>.json` file, one per coach
+like the notes, so clips made by two coaches on the same session merge instead of overwriting
+each other.
+
 **Look** — eight themes on the home screen, including MS-DOS phosphor green, an amber CRT,
 Windows 95 grey with proper bevels, Game Boy olive, blueprint, paper for daylight and
-vaporwave. The pen colours are deliberately left alone by all of them: those are your
-content, not decoration.
+vaporwave. The default, Neo retro, is kept calm for long reviews: a soft indigo ground, a
+rose and an aqua accent a quarter to a third less vivid than the neon it started as, off-white
+text and faint glows, with every pair of text and ground well past the contrast a reader
+needs (`electron/themetest.js` holds it there). The pen colours are deliberately left alone
+by all of them: those are your content, not decoration.
 
 ---
 
 ## Development
 
 ```bash
-npm test                          # store and byte-range streaming, headless
+npm test                          # store, shared records, downloader, clip edits and export,
+                                  # the default look and the tool fetcher, headless and offline
 npx electron electron/smoke.js       # launches the real window and checks it
 npx electron electron/commenttest.js # names, threads and merging, in the real window
+npx electron electron/clipstest.js   # the Clips tab and its editor, ffmpeg replaced by a stand-in
+npx electron electron/editortest.js  # the Home / Video editor / Notes tabs and the editor page
+npx electron electron/placetest.js   # the vault picker, the folder a new session goes in, where clips go
+npx electron electron/clipeditparitytest.js # the editor's preview against a real ffmpeg's output
+npx electron electron/downloadtest.js # the download window, with yt-dlp replaced by one
+npm run tools                     # fetches yt-dlp, QuickJS-ng and ffmpeg into build/tools
 npm run icon                      # regenerates build/icon.ico from build/make-icon.js
 ```
 
-The app itself is three files — `app.html`, `styles.css`, `app.js` — with no build
-step and no framework. `electron/` adds the desktop shell: a loopback server (which is what
+None of the tests reaches YouTube. The downloader and the cutter are replaced by the scripts
+in `electron/fixtures/` (`VN_TEST_TOOLS`, honoured only when the app is not packaged), and
+the real ones are looked for in the app's own folders only — never on `PATH`. (The one
+exception is `clipeditparitytest.js`, a test, which compares the editor's preview with what a
+real ffmpeg makes and so looks for one in `VN_REAL_FFMPEG`, then `build/tools`, then `PATH`;
+with none, it says so and passes.)
+
+The app itself is four files — `app.html`, `styles.css`, `app.js` and `clipedit.js` — with
+no build step and no framework. `clipedit.js` is the one piece of logic the window and the
+main process share: what can be done to a clip, and the arithmetic of turning, mirroring and
+cropping it, so the preview and the export are described by the same thing and a test can
+hold them together. `electron/` adds the desktop shell: a loopback server (which is what
 lets YouTube embed and lets local video stream with seeking), a folder-backed store, and a
 preload bridge. Opening `app.html` outside that shell now shows a "needs the desktop app"
 page rather than half-working.
